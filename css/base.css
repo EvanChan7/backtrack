@@ -77,9 +77,8 @@ img, svg { display: block; }
     display: flex;
     flex-direction: column;
     gap: 10px;
-    /* 顶部留出悬浮工具栏的高度（内容会从工具栏下方穿过去）
-       底部留出 FAB 高度，避免最后一行数据被悬浮按钮压住 */
-    padding: calc(var(--toolbar-h) + 6px) 8px calc(var(--fab-size) + 42px + var(--safe-b));
+    /* 日期胶囊暂时隐藏，顶部不再为它留空；底部给 Dock 留出高度 */
+    padding: calc(max(10px, var(--safe-t)) + 8px) 8px calc(var(--dock-h) + var(--dock-bottom) + 22px + var(--safe-b));
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -97,7 +96,8 @@ img, svg { display: block; }
 /* 各组件里用到数字字体的类统一在这里收口，不要在组件文件里重复写 */
 .date-pill,
 .perf-val,
-.batch-date-divider,
+.card-date,
+.card-count,
 .kpi-val,
 .pnl-avg,
 .pnl-split,
@@ -133,7 +133,9 @@ img, svg { display: block; }
 }
 
 .loading-more {
+    /* 底部留出「回到最新」按钮的高度：列表到底时两行字不能叠在一起 */
     padding: 18px 12px 6px;
+    margin-bottom: 54px;
     color: #636369;
     font-size: 12px;
     text-align: center;

@@ -51,11 +51,12 @@
         var selected = store.state.selectedDate;
 
         var html = '';
+        var groupDb = store.activeDb();
         for (var i = 0; i < startWeekday; i++) html += '<div class="cal-day empty"></div>';
 
         for (var day = 1; day <= daysInMonth; day++) {
             var dateStr = viewYear + '-' + util.pad2(viewMonth + 1) + '-' + util.pad2(day);
-            var hasData = store.state.db[dateStr] !== undefined;
+            var hasData = Array.isArray(groupDb[dateStr]) && groupDb[dateStr].length > 0;
             var classes = 'cal-day' + (hasData ? ' has-data' : '') + (dateStr === selected ? ' active' : '');
             html += '<div class="' + classes + '" data-date="' + dateStr + '" data-has-data="' + (hasData ? '1' : '0') + '">' + day + '</div>';
         }
@@ -66,7 +67,6 @@
     function selectDate(dateStr, hasData) {
         if (!hasData) { util.showToast('这一天没有推荐批次'); return; }
         store.setSelectedDate(dateStr);
-        store.setTab('batch');
         close();
         BT.app.render({ scrollActive: true });
     }

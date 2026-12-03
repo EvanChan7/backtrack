@@ -1,36 +1,48 @@
 /* ============================================================
-   data/store.js — 数据仓库 + 本机持久化 + 备份导入导出
+   data/store.js — 数据仓库 + 本机持久化
    ------------------------------------------------------------
    存储策略（保持与旧版本 key 一致，升级不丢数据）：
      1) 首选 IndexedDB（容量大、异步）
      2) 受限环境（file:// / 隐私模式）退回 localStorage
-     3) 都失败时明确提示，引导用户导出 JSON 备份
+     3) 都失败时明确提示本机存储不可用
+
+   分组模型（v4）：
+     groups: [{ id, name }]        用户自建分组，至少保留一个
+     db:     { groupId: { 日期: [标的] } }
+     当前分组之外的数据原样保留，切换分组只换「看哪一份」。
    ============================================================ */
 (function (BT) {
     'use strict';
 
     var util = BT.util;
 
-    var GROUPS = ['优选组', '落选组'];
+    var DEFAULT_GROUP_NAME = '自选';
+    var GROUP_NAME_MAX = 12;
+    /* v3 及更早的两个固定组别：迁移时合并进默认分组 */
+    var LEGACY_GROUPS = ['优选组', '落选组'];
 
     var IDB_NAME = 'model-backtest-center';
     var IDB_STORE = 'snapshots';
     var IDB_KEY = 'main';
-    /* v3：接入真实行情，数据里多了 secid / track / syncedAt。
-       v2 及更早的快照全部视为「旧版演示数据」丢弃，
-       避免自动生成的假行情被当成真实回测结果继续展示。 */
-    var VERSION = 3;
-    var LS_FULL = 'model-backtest-center-backup-v3';
-    var LS_DELTA = 'model-backtest-center-delta-v3';
+    /* v4：去掉写死的「优选组 / 落选组」，改为用户自建分组。
+       v3 快照会自动迁移进默认分组（数据不丢）；v2 及更早视为演示数据丢弃。 */
+    var VERSION = 4;
+    var MIGRATE_FROM = 3;
+    var LS_FULL = 'model-backtest-center-backup-v4';
+    var LS_DELTA = 'model-backtest-center-delta-v4';
+    var LS_FULL_V3 = 'model-backtest-center-backup-v3';
+    var LS_DELTA_V3 = 'model-backtest-center-delta-v3';
 
     var state = {
-        db: {},
-        dates: [],
+        groups: [],
+        activeGroupId: '',
+        db: {},              // { groupId: { date: [stock] } }
+        dates: [],           // 当前分组的日期索引（倒序）
         selectedDate: '',
-        tab: 'batch',        // 'batch' | 'dashboard'
         savedAt: null,
         backend: '尚未保存',
-        legacyCleared: false // 是否丢弃过旧版演示数据（用于首次提示）
+        legacyCleared: false, // 是否丢弃过旧版演示数据（用于首次提示）
+        migrated: false       // 是否刚从 v3 迁移过来（需要回写一次 v4 快照）
     };
 
     /** localStorage 里尚未合并进主库的增量记录 */
@@ -38,24 +50,107 @@
     var backupPending = false;
 
     /* ---------------- 校验 ---------------- */
-    function validDatabase(value) {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    function validStock(stock) {
+        if (!stock || typeof stock !== 'object' || Array.isArray(stock)) return false;
+        if (typeof stock.id !== 'string' || !stock.id.trim()) return false;
+        return Array.isArray(stock.track);
+    }
+
+    function validGroupList(groups) {
+        if (!Array.isArray(groups) || !groups.length) return false;
+        var names = new Set();
+        return groups.every(function (group) {
+            if (!group || typeof group !== 'object' || Array.isArray(group)) return false;
+            if (typeof group.id !== 'string' || !group.id.trim()) return false;
+            if (typeof group.name !== 'string' || !group.name.trim()) return false;
+            if (names.has(group.name)) return false;
+            names.add(group.name);
+            return true;
+        });
+    }
+
+    function validGroupDb(groupDb) {
+        if (!groupDb || typeof groupDb !== 'object' || Array.isArray(groupDb)) return false;
+        return Object.keys(groupDb).every(function (date) {
+            var list = groupDb[date];
+            if (!util.isValidISODate(date) || !Array.isArray(list)) return false;
+            return list.every(validStock);
+        });
+    }
+
+    function validDatabase(groups, data) {
+        if (!validGroupList(groups)) return false;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+
+        var ids = groups.map(function (group) { return group.id; });
         var seen = new Set();
-        return Object.keys(value).every(function (date) {
-            var batch = value[date];
-            if (!util.isValidISODate(date) || !batch || typeof batch !== 'object' || Array.isArray(batch)) return false;
-            return GROUPS.every(function (group) {
-                var list = batch[group];
-                return Array.isArray(list) && list.every(function (stock) {
-                    if (!stock || typeof stock !== 'object' || Array.isArray(stock)) return false;
-                    if (typeof stock.id !== 'string' || !stock.id.trim()) return false;
-                    if (!Array.isArray(stock.track)) return false;
+
+        return Object.keys(data).every(function (groupId) {
+            if (ids.indexOf(groupId) < 0) return false;
+            var groupDb = data[groupId];
+            if (!validGroupDb(groupDb)) return false;
+
+            return Object.keys(groupDb).every(function (date) {
+                return groupDb[date].every(function (stock) {
                     if (seen.has(stock.id)) return false;
                     seen.add(stock.id);
                     return true;
                 });
             });
         });
+    }
+
+    /** v3 结构：{ 日期: { 优选组: [], 落选组: [] } }
+        兼容不完整的历史数据：某个组别缺失 / 为空都不算错，只有格式真坏了才拒绝 */
+    function validLegacyDatabase(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+        var seen = new Set();
+
+        return Object.keys(value).every(function (date) {
+            var batch = value[date];
+            if (!util.isValidISODate(date) || !batch || typeof batch !== 'object' || Array.isArray(batch)) return false;
+
+            return Object.keys(batch).every(function (group) {
+                if (LEGACY_GROUPS.indexOf(group) < 0) return true;
+                var list = batch[group];
+                if (!Array.isArray(list)) return false;
+                return list.every(function (stock) {
+                    if (!validStock(stock)) return false;
+                    if (seen.has(stock.id)) return false;
+                    seen.add(stock.id);
+                    return true;
+                });
+            });
+        });
+    }
+
+    /** v3 → v4：两个固定组别合并进默认分组，同一天内按 id 去重 */
+    function migrateLegacy(data) {
+        var groupId = 'g_default';
+        var db = {};
+        db[groupId] = {};
+
+        Object.keys(data).forEach(function (date) {
+            var batch = data[date] || {};
+            var list = [];
+            var seen = Object.create(null);
+
+            LEGACY_GROUPS.forEach(function (group) {
+                var stocks = Array.isArray(batch[group]) ? batch[group] : [];
+                stocks.forEach(function (stock) {
+                    if (!stock || !stock.id || seen[stock.id]) return;
+                    seen[stock.id] = true;
+                    list.push(stock);
+                });
+            });
+
+            if (list.length) db[groupId][date] = list;
+        });
+
+        return {
+            groups: [{ id: groupId, name: DEFAULT_GROUP_NAME }],
+            db: db
+        };
     }
 
     /* ---------------- IndexedDB ---------------- */
@@ -97,19 +192,38 @@
     }
 
     /* ---------------- 读取 ---------------- */
+    /** 把一份快照收进 state。返回 true 表示这份数据可用 */
+    function adoptSnapshot(snapshot) {
+        if (!snapshot || typeof snapshot !== 'object') return false;
+
+        if (snapshot.version === VERSION) {
+            if (!validDatabase(snapshot.groups, snapshot.data)) { state.legacyCleared = true; return false; }
+            state.groups = snapshot.groups;
+            state.db = snapshot.data;
+            state.activeGroupId = groupById(snapshot.activeGroupId)
+                ? snapshot.activeGroupId
+                : snapshot.groups[0].id;
+            state.savedAt = snapshot.updatedAt || null;
+            return true;
+        }
+
+        if (snapshot.version === MIGRATE_FROM && validLegacyDatabase(snapshot.data)) {
+            var migrated = migrateLegacy(snapshot.data);
+            state.groups = migrated.groups;
+            state.db = migrated.db;
+            state.activeGroupId = migrated.groups[0].id;
+            state.savedAt = snapshot.updatedAt || null;
+            state.migrated = true;
+            return true;
+        }
+
+        state.legacyCleared = true;
+        return false;
+    }
+
     function loadFromIndexedDB() {
         return readSnapshot().then(function (snapshot) {
-            if (!snapshot) return false;
-            if (snapshot.version !== VERSION) {
-                state.legacyCleared = true;
-                return false;
-            }
-            if (!validDatabase(snapshot.data)) {
-                state.legacyCleared = true;
-                return false;
-            }
-            state.db = snapshot.data;
-            state.savedAt = snapshot.updatedAt || null;
+            if (!adoptSnapshot(snapshot)) return false;
             state.backend = '本机自动保存';
             return true;
         }).catch(function () { return false; });
@@ -117,27 +231,24 @@
 
     function loadFromLocalStorage() {
         try {
-            var fullRaw = localStorage.getItem(LS_FULL);
+            var fullRaw = localStorage.getItem(LS_FULL) || localStorage.getItem(LS_FULL_V3);
             if (fullRaw) {
-                var full = JSON.parse(fullRaw);
-                if (full && full.version === VERSION && validDatabase(full.data)) {
-                    state.db = full.data;
-                    state.savedAt = full.updatedAt || null;
-                    state.backend = '本机备用存储';
-                } else {
-                    state.legacyCleared = true;
-                }
+                if (adoptSnapshot(JSON.parse(fullRaw))) state.backend = '本机备用存储';
             }
-            var deltaRaw = localStorage.getItem(LS_DELTA);
+
+            var deltaRaw = localStorage.getItem(LS_DELTA) || localStorage.getItem(LS_DELTA_V3);
             if (deltaRaw) {
                 var delta = JSON.parse(deltaRaw);
-                if (delta && delta.version === VERSION && Array.isArray(delta.records)) {
-                    pendingRecords = delta.records.filter(function (item) {
-                        return item && util.isValidISODate(item.date)
-                            && GROUPS.indexOf(item.group) >= 0
-                            && item.stock && typeof item.stock.id === 'string'
-                            && item.stock.id.trim() && Array.isArray(item.stock.track);
-                    });
+                if (delta && Array.isArray(delta.records)) {
+                    pendingRecords = delta.records.map(function (item) {
+                        if (!item || !util.isValidISODate(item.date) || !validStock(item.stock)) return null;
+                        /* v3 增量记录里存的是组别名，迁移后统一落在默认分组 */
+                        var groupId = item.groupId
+                            || (LEGACY_GROUPS.indexOf(item.group) >= 0 ? 'g_default' : '');
+                        if (!groupId) return null;
+                        return { groupId: groupId, date: item.date, stock: item.stock };
+                    }).filter(Boolean);
+
                     state.savedAt = delta.updatedAt || state.savedAt;
                     if (pendingRecords.length) state.backend = '本机备用存储（新增记录）';
                 }
@@ -168,7 +279,13 @@
     }
 
     function writeAll(showFeedback) {
-        var snapshot = { version: VERSION, updatedAt: new Date().toISOString(), data: state.db };
+        var snapshot = {
+            version: VERSION,
+            updatedAt: new Date().toISOString(),
+            groups: state.groups,
+            activeGroupId: state.activeGroupId,
+            data: state.db
+        };
 
         return writeSnapshot(snapshot).then(function () {
             state.backend = '本机自动保存';
@@ -196,8 +313,8 @@
                 if (showFeedback) util.showToast('已保存到本机备用空间');
                 return true;
             } catch (error) {
-                state.backend = '保存失败，请导出备份';
-                util.showToast('本机存储空间不足，请立即导出备份');
+                state.backend = '保存失败';
+                util.showToast('本机存储空间不足，本次修改未能保存');
                 return false;
             }
         });
@@ -205,7 +322,8 @@
 
     /* ---------------- 索引与选中 ---------------- */
     function refreshDates() {
-        state.dates = Object.keys(state.db).sort(function (a, b) { return b.localeCompare(a); });
+        var groupDb = activeDb();
+        state.dates = Object.keys(groupDb).sort(function (a, b) { return b.localeCompare(a); });
         if (state.dates.indexOf(state.selectedDate) < 0) {
             state.selectedDate = state.dates[0] || util.todayISO();
         }
@@ -216,32 +334,124 @@
         state.selectedDate = date;
     }
 
-    function setTab(tab) {
-        if (tab !== 'batch' && tab !== 'dashboard') return;
-        state.tab = tab;
+    /* ---------------- 分组 ---------------- */
+    function groups() { return state.groups; }
+
+    function groupById(id) {
+        for (var i = 0; i < state.groups.length; i++) {
+            if (state.groups[i].id === id) return state.groups[i];
+        }
+        return null;
+    }
+
+    function activeGroup() {
+        return groupById(state.activeGroupId) || state.groups[0] || null;
+    }
+
+    function activeDb() {
+        var group = activeGroup();
+        return (group && state.db[group.id]) || {};
+    }
+
+    function activeGroupId() {
+        var group = activeGroup();
+        return group ? group.id : '';
+    }
+
+    /** 组内标的只数（跨全部日期） */
+    function countStocks(groupId) {
+        var groupDb = state.db[groupId] || {};
+        return Object.keys(groupDb).reduce(function (sum, date) {
+            var list = groupDb[date];
+            return sum + (Array.isArray(list) ? list.length : 0);
+        }, 0);
+    }
+
+    function cleanGroupName(name) {
+        return String(name === null || name === undefined ? '' : name).trim().slice(0, GROUP_NAME_MAX);
+    }
+
+    function setActiveGroup(groupId) {
+        if (!groupById(groupId) || groupId === activeGroupId()) return false;
+        state.activeGroupId = groupId;
+        state.selectedDate = '';
+        refreshDates();
+        return true;
+    }
+
+    /** 新建分组。返回新建的分组，名字为空 / 重名时返回 null */
+    function addGroup(name) {
+        var clean = cleanGroupName(name);
+        if (!clean) return null;
+        if (state.groups.some(function (group) { return group.name === clean; })) return null;
+
+        var group = {
+            id: 'g_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            name: clean
+        };
+        state.groups.push(group);
+        state.db[group.id] = {};
+        return group;
+    }
+
+    function renameGroup(groupId, name) {
+        var group = groupById(groupId);
+        var clean = cleanGroupName(name);
+        if (!group || !clean) return false;
+        if (state.groups.some(function (item) { return item.id !== groupId && item.name === clean; })) return false;
+
+        group.name = clean;
+        return true;
+    }
+
+    /** 删除分组（组内记录一并删除）。至少要留一个分组 */
+    function removeGroup(groupId) {
+        if (state.groups.length <= 1) return false;
+
+        var index = -1;
+        for (var i = 0; i < state.groups.length; i++) {
+            if (state.groups[i].id === groupId) { index = i; break; }
+        }
+        if (index < 0) return false;
+
+        state.groups.splice(index, 1);
+        delete state.db[groupId];
+        pendingRecords = pendingRecords.filter(function (item) { return item.groupId !== groupId; });
+
+        if (activeGroupId() === groupId || !groupById(state.activeGroupId)) {
+            state.activeGroupId = state.groups[0].id;
+            state.selectedDate = '';
+            refreshDates();
+        }
+        return true;
     }
 
     /* ---------------- 领域操作 ---------------- */
-    function ensureBatch(date) {
-        if (!state.db[date]) state.db[date] = { '优选组': [], '落选组': [] };
-        GROUPS.forEach(function (group) {
-            if (!Array.isArray(state.db[date][group])) state.db[date][group] = [];
-        });
-        return state.db[date];
+    function ensureBatch(date, groupId) {
+        var gid = groupId || activeGroupId();
+        if (!state.db[gid]) state.db[gid] = {};
+        if (!Array.isArray(state.db[gid][date])) state.db[gid][date] = [];
+        return state.db[gid][date];
     }
 
-    function findStock(date, group, stockId) {
-        var batch = state.db[date];
-        if (!batch || !Array.isArray(batch[group])) return null;
-        for (var i = 0; i < batch[group].length; i++) {
-            if (batch[group][i].id === stockId) return batch[group][i];
+    /** 当前分组里某一天的标的列表（找不到时返回空数组，绝不返回 null） */
+    function stocksOf(date, groupId) {
+        var groupDb = state.db[groupId || activeGroupId()];
+        var list = groupDb && groupDb[date];
+        return Array.isArray(list) ? list : [];
+    }
+
+    function findStock(date, stockId, groupId) {
+        var list = stocksOf(date, groupId);
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].id === stockId) return list[i];
         }
         return null;
     }
 
     /** 判断同一天同一分组里是否已有该标的（按代码优先、其次名称） */
-    function hasDuplicate(date, group, code, name) {
-        var list = (state.db[date] && state.db[date][group]) || [];
+    function hasDuplicate(date, code, name) {
+        var list = stocksOf(date);
         /* code 为 '--' 时不能当有效代码用，否则两边都算成「code:--」，同名不同股会互相误判 */
         var validCode = code && code !== '--';
         var key = validCode ? 'code:' + code : 'name:' + String(name || '').toLowerCase();
@@ -253,23 +463,25 @@
         });
     }
 
-    function addStock(date, group, stock) {
-        ensureBatch(date)[group].unshift(stock);
-        pendingRecords.push({ date: date, group: group, stock: stock });
-        refreshDates();
+    function addStock(date, stock, groupId) {
+        var gid = groupId || activeGroupId();
+        ensureBatch(date, gid).unshift(stock);
+        pendingRecords.push({ groupId: gid, date: date, stock: stock });
+        if (gid === activeGroupId()) refreshDates();
         return stock;
     }
 
-    /** 按 id 反查标的所在的日期与分组（详情页只拿得到 id） */
+    /** 按 id 反查标的所在的分组、日期与下标（详情页只拿得到 id） */
     function locateStock(stockId) {
-        var dates = Object.keys(state.db);
-        for (var i = 0; i < dates.length; i++) {
-            var batch = state.db[dates[i]];
-            for (var g = 0; g < GROUPS.length; g++) {
-                var list = batch[GROUPS[g]] || [];
-                for (var j = 0; j < list.length; j++) {
-                    if (list[j].id === stockId) {
-                        return { date: dates[i], group: GROUPS[g], index: j, stock: list[j] };
+        var groupIds = Object.keys(state.db);
+        for (var g = 0; g < groupIds.length; g++) {
+            var groupDb = state.db[groupIds[g]] || {};
+            var dates = Object.keys(groupDb);
+            for (var d = 0; d < dates.length; d++) {
+                var list = groupDb[dates[d]] || [];
+                for (var i = 0; i < list.length; i++) {
+                    if (list[i].id === stockId) {
+                        return { groupId: groupIds[g], date: dates[d], index: i, stock: list[i] };
                     }
                 }
             }
@@ -277,14 +489,11 @@
         return null;
     }
 
-    /** 删除后如果这一天两个分组都空了，把整天的批次一起清掉，避免留下空壳日期 */
-    function dropDateIfEmpty(date) {
-        var batch = state.db[date];
-        if (!batch) return;
-        var empty = GROUPS.every(function (group) {
-            return !(batch[group] || []).length;
-        });
-        if (empty) delete state.db[date];
+    /** 删除后如果这一天已经空了，把整天的批次一起清掉，避免留下空壳日期 */
+    function dropDateIfEmpty(date, groupId) {
+        var groupDb = state.db[groupId];
+        if (!groupDb || !groupDb[date]) return;
+        if (!groupDb[date].length) delete groupDb[date];
     }
 
     /** 删除一只标的。返回 true 表示确实删掉了 */
@@ -292,14 +501,14 @@
         var found = locateStock(stockId);
         if (!found) return false;
 
-        state.db[found.date][found.group].splice(found.index, 1);
-        dropDateIfEmpty(found.date);
+        state.db[found.groupId][found.date].splice(found.index, 1);
+        dropDateIfEmpty(found.date, found.groupId);
         // 增量记录里也要摘掉，否则 IndexedDB 写失败走 localStorage 降级时
         // 这条已删除的记录会在下次启动被重新合并回来
         pendingRecords = pendingRecords.filter(function (item) {
             return !item.stock || item.stock.id !== stockId;
         });
-        refreshDates();
+        if (found.groupId === activeGroupId()) refreshDates();
         return true;
     }
 
@@ -312,12 +521,17 @@
     function moveStockToDate(stockId, toDate) {
         var found = locateStock(stockId);
         if (!found || !util.isValidISODate(toDate)) return null;
-        if (found.date === toDate) return { stock: found.stock, group: found.group, moved: false };
+        if (found.date === toDate) return { stock: found.stock, groupId: found.groupId, moved: false };
 
-        if (hasDuplicate(toDate, found.group, found.stock.code, found.stock.name)) return null;
+        var list = state.db[found.groupId][toDate] || [];
+        var duplicated = list.some(function (item) {
+            if (item.code && item.code !== '--') return item.code === found.stock.code;
+            return String(item.name || '').toLowerCase() === String(found.stock.name || '').toLowerCase();
+        });
+        if (duplicated) return null;
 
-        state.db[found.date][found.group].splice(found.index, 1);
-        dropDateIfEmpty(found.date);
+        state.db[found.groupId][found.date].splice(found.index, 1);
+        dropDateIfEmpty(found.date, found.groupId);
 
         var stock = found.stock;
         stock.recDate = toDate;
@@ -327,109 +541,74 @@
         stock.syncState = 'idle';
         stock.syncError = '';
 
-        ensureBatch(toDate)[found.group].unshift(stock);
-        retargetPending(stock.id, toDate, found.group);
+        ensureBatch(toDate, found.groupId).unshift(stock);
+        retargetPending(stock.id, found.groupId, toDate);
         refreshDates();
-        return { stock: stock, group: found.group, moved: true };
+        return { stock: stock, groupId: found.groupId, moved: true };
     }
 
     /**
-     * 改组别：同一天内把标的在优选组 / 落选组之间挪动。
-     * track 保留 —— 日期没变，基准价和行情序列都还有效，收益口径不受影响。
+     * 换分组：日期与行情都保留（基准价和序列仍然有效），只是归属换到另一个分组。
      * 返回 null 表示目标分组里已经有同一只标的。
      */
-    function moveStockToGroup(stockId, toGroup) {
+    function moveStockToGroup(stockId, toGroupId) {
         var found = locateStock(stockId);
-        if (!found || GROUPS.indexOf(toGroup) < 0) return null;
-        if (found.group === toGroup) return { stock: found.stock, group: found.group, moved: false };
+        if (!found || !groupById(toGroupId)) return null;
+        if (found.groupId === toGroupId) return { stock: found.stock, groupId: found.groupId, moved: false };
 
-        if (hasDuplicate(found.date, toGroup, found.stock.code, found.stock.name)) return null;
+        var targetList = state.db[toGroupId] && state.db[toGroupId][found.date] || [];
+        var stock = found.stock;
+        var duplicated = targetList.some(function (item) {
+            if (item.code && item.code !== '--') return item.code === stock.code;
+            return String(item.name || '').toLowerCase() === String(stock.name || '').toLowerCase();
+        });
+        if (duplicated) return null;
 
-        state.db[found.date][found.group].splice(found.index, 1);
-        ensureBatch(found.date)[toGroup].unshift(found.stock);
-        retargetPending(stockId, found.date, toGroup);
+        state.db[found.groupId][found.date].splice(found.index, 1);
+        dropDateIfEmpty(found.date, found.groupId);
+        ensureBatch(found.date, toGroupId).unshift(stock);
+        retargetPending(stockId, toGroupId, found.date);
         refreshDates();
-        return { stock: found.stock, group: toGroup, moved: true };
+        return { stock: stock, groupId: toGroupId, moved: true };
     }
 
     /** 增量记录里同步改指向，否则降级到 localStorage 时会被搬回旧位置 */
-    function retargetPending(stockId, date, group) {
+    function retargetPending(stockId, groupId, date) {
         pendingRecords.forEach(function (item) {
             if (!item.stock || item.stock.id !== stockId) return;
+            item.groupId = groupId;
             item.date = date;
-            item.group = group;
         });
     }
 
-    /* ---------------- 备份 ---------------- */
-    function exportBackup() {
-        var payload = {
-            app: 'BackTrack',
-            version: VERSION,
-            exportedAt: new Date().toISOString(),
-            data: state.db
-        };
-        var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
-        var url = URL.createObjectURL(blob);
-        var link = document.createElement('a');
-        link.href = url;
-        link.download = 'BackTrack-备份-' + util.todayISO() + '.json';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
-        util.showToast('备份文件已导出');
-    }
-
-    function importBackup(file) {
-        if (!file) return Promise.resolve(false);
-
-        return Promise.resolve()
-            .then(function () {
-                if (file.size > 25 * 1024 * 1024) throw new Error('备份文件超过 25MB，请确认文件是否正确');
-                return file.text();
-            })
-            .then(function (text) {
-                var payload = JSON.parse(text);
-                var incoming = payload && payload.data;
-                if (!validDatabase(incoming)) throw new Error('文件结构不正确或版本不兼容');
-                if (!window.confirm('导入将替换当前本机数据。建议先导出当前备份，确定继续吗？')) return false;
-
-                state.db = incoming;
-                pendingRecords = [];
-                backupPending = true;
-                refreshDates();
-                state.selectedDate = state.dates[0] || util.todayISO();
-                state.tab = 'batch';
-
-                return persist(false).then(function (ok) {
-                    util.showToast(ok
-                        ? '数据已恢复并保存'
-                        : '数据已载入当前页面，但本机保存失败，请另存备份');
-                    return true;
-                });
-            })
-            .catch(function (error) {
-                util.showToast('导入失败：' + (error.message || '文件无法读取'));
-                return false;
-            });
-    }
-
     /* ---------------- 初始化 ---------------- */
+    function ensureGroups() {
+        if (!state.groups.length) {
+            state.groups = [{ id: 'g_default', name: DEFAULT_GROUP_NAME }];
+        }
+        state.groups.forEach(function (group) {
+            if (!state.db[group.id]) state.db[group.id] = {};
+        });
+        if (!groupById(state.activeGroupId)) state.activeGroupId = state.groups[0].id;
+    }
+
     function init() {
         return loadFromIndexedDB().then(function (loaded) {
             if (!loaded) loadFromLocalStorage();
 
+            ensureGroups();
+
             // 从 v3 起不再内置任何演示数据：空库就是空库，绝不伪造收益
-            if (state.legacyCleared) {
-                // 用空库覆盖旧版演示快照，避免每次启动都重复提示
+            if (state.legacyCleared || state.migrated) {
+                // 用迁移后的空库 / v4 快照覆盖旧格式，避免每次启动都重复迁移
                 writeAll(false);
             }
 
             // 合并 localStorage 里的增量记录
             pendingRecords.forEach(function (item) {
-                ensureBatch(item.date);
-                var list = state.db[item.date][item.group];
+                if (!groupById(item.groupId)) return;
+                ensureBatch(item.date, item.groupId);
+                var list = state.db[item.groupId][item.date];
                 var exists = list.some(function (s) { return s.id === item.stock.id; });
                 if (!exists) list.unshift(item.stock);
             });
@@ -441,23 +620,33 @@
     }
 
     BT.store = {
-        GROUPS: GROUPS,
+        GROUP_NAME_MAX: GROUP_NAME_MAX,
         state: state,
         init: init,
         refreshDates: refreshDates,
         setSelectedDate: setSelectedDate,
-        setTab: setTab,
         persist: persist,
         persistSoon: persistSoon,
+        /* 分组 */
+        groups: groups,
+        groupById: groupById,
+        activeGroup: activeGroup,
+        activeGroupId: activeGroupId,
+        activeDb: activeDb,
+        setActiveGroup: setActiveGroup,
+        addGroup: addGroup,
+        renameGroup: renameGroup,
+        removeGroup: removeGroup,
+        countStocks: countStocks,
+        /* 记录 */
         ensureBatch: ensureBatch,
+        stocksOf: stocksOf,
         findStock: findStock,
         hasDuplicate: hasDuplicate,
         addStock: addStock,
         locateStock: locateStock,
         removeStock: removeStock,
         moveStockToDate: moveStockToDate,
-        moveStockToGroup: moveStockToGroup,
-        exportBackup: exportBackup,
-        importBackup: importBackup
+        moveStockToGroup: moveStockToGroup
     };
 })(window.BT);

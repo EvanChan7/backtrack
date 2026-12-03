@@ -167,10 +167,11 @@
         }
     }
 
-    function open(date, group, stockId) {
-        var stock = store.findStock(date, group, stockId);
-        if (!stock) { util.showToast('这条记录可能已被删除或更新'); return; }
+    function open(stockId) {
+        var found = store.locateStock(stockId);
+        if (!found) { util.showToast('这条记录可能已被删除或更新'); return; }
 
+        var stock = found.stock;
         var token = ++openToken;
         openStockId = stock.id;
 
@@ -210,22 +211,25 @@
         if (!found) { util.showToast('这条记录可能已被删除'); return; }
 
         var stock = found.stock;
+        var others = store.groups().filter(function (group) { return group.id !== found.groupId; });
 
-        // 另一组：优选组里显示「移动至落选组」，反之亦然
-        var targetGroup = found.group === store.GROUPS[0] ? store.GROUPS[1] : store.GROUPS[0];
+        var options = [{ value: 'date', label: '修改推荐日期' }];
+        if (others.length) {
+            options.push({
+                value: 'group',
+                label: others.length === 1 ? '移动至「' + others[0].name + '」' : '移动到其他分组'
+            });
+        }
+        options.push({ value: 'delete', label: '删除这只标的' });
 
         BT.actionSheet.open({
             title: stock.name + ' · ' + (stock.code || '--'),
-            options: [
-                { value: 'date', label: '修改推荐日期' },
-                { value: 'group', label: '移动至' + targetGroup },
-                { value: 'delete', label: '删除这只标的' }
-            ],
+            options: options,
             onPick: function (value) {
                 if (value === 'date') {
                     setTimeout(function () { editDate(stock); }, NEXT_PANEL_DELAY);
                 } else if (value === 'group') {
-                    setTimeout(function () { moveGroup(stock, targetGroup); }, NEXT_PANEL_DELAY);
+                    setTimeout(function () { pickGroup(stock, others); }, NEXT_PANEL_DELAY);
                 } else if (value === 'delete') {
                     setTimeout(function () { confirmDelete(stock); }, NEXT_PANEL_DELAY);
                 }
@@ -233,16 +237,32 @@
         });
     }
 
-    /** 改组别：留在原日期，行情与收益全部沿用，只是换个分组归属 */
-    function moveGroup(stock, targetGroup) {
-        var result = store.moveStockToGroup(stock.id, targetGroup);
-        if (!result) { util.showToast('「' + targetGroup + '」里已经有同一只标的了'); return; }
+    /** 分组多于两个时先选一个目标分组（两个分组时上一步已经直接写进选项里） */
+    function pickGroup(stock, others) {
+        BT.actionSheet.open({
+            title: '移动到分组',
+            options: others.map(function (group) {
+                return { value: group.id, label: group.name };
+            }),
+            onPick: function (groupId) {
+                setTimeout(function () { moveGroup(stock, groupId); }, NEXT_PANEL_DELAY);
+            }
+        });
+    }
+
+    /** 换分组：日期与行情全部保留，收益口径不受影响，只是换个归属 */
+    function moveGroup(stock, groupId) {
+        var group = store.groupById(groupId);
+        if (!group) return;
+
+        var result = store.moveStockToGroup(stock.id, groupId);
+        if (!result) { util.showToast('「' + group.name + '」里已经有同一只标的了'); return; }
         if (!result.moved) { close(); return; }
 
         store.persist(false);
         close();
         if (BT.app) BT.app.render();
-        util.showToast('已移至「' + targetGroup + '」');
+        util.showToast('已移至「' + group.name + '」');
     }
 
     /** 改 D0 日期：整条 track 作废重拉，D1 / D2 自然按新基准顺延 */

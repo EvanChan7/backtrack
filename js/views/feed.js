@@ -1,6 +1,9 @@
 /* ============================================================
-   views/feed.js — 每日批次流（无限滚动）
-   只负责「把数据渲染成列表」，点击行的事件通过委托交给 drawer。
+   views/feed.js — 每日批次流（无限滚动 + 单开手风琴）
+   ------------------------------------------------------------
+   每张卡片 = 一个推荐日：卡头是日期与整卡收益，卡身是当天标的。
+   同一时刻只展开一张，展开新的会自动收起旧的（最新那张默认展开）。
+   点击行的事件通过委托交给 drawer。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -11,10 +14,11 @@
 
     var PAGE_SIZE = 5;
 
-    var cursor = 0;        // 下一条待渲染的日期索引
+    var cursor = 0;          // 下一条待渲染的日期索引
     var loading = false;
     var hasMore = true;
     var observer = null;
+    var expandedDate = null; // 当前展开的日期（空串 = 全部收起）
     var syncing = Object.create(null);   // stockId -> true，避免重复排队
 
     function scroller() { return util.el('appContent'); }
@@ -38,7 +42,7 @@
     }
 
     /* ---------------- 单行 ---------------- */
-    function rowHtml(stock, groupName, date) {
+    function rowHtml(stock, date) {
         var m = quote.returnsOf(stock);
         var todayClass = quote.trendClass(m.today);
         var cumulativeClass = quote.trendClass(m.cumulative);
@@ -46,7 +50,6 @@
 
         return '<div class="stock-row" role="button" tabindex="0"'
             + ' data-date="' + util.escapeHTML(date) + '"'
-            + ' data-group="' + util.escapeHTML(groupName) + '"'
             + ' data-stock="' + util.escapeHTML(stock.id) + '"'
             + ' aria-label="查看 ' + util.escapeHTML(stock.name || '未命名标的') + ' 详情">'
             + '<div class="stock-info">'
@@ -67,10 +70,10 @@
             + '</div>';
     }
 
-    /* ---------------- 组内汇总 ----------------
-       百分比相加没有意义，所以用「等权平均」：组内所有拿到行情的标的算术平均。
-       没有数据的组返回 null，页面上显示「—」，绝不拿 0 冒充。 */
-    function groupAggregate(stocks) {
+    /* ---------------- 整卡汇总 ----------------
+       百分比相加没有意义，所以用「等权平均」：当天所有拿到行情的标的算术平均。
+       没有数据时返回 null，页面上显示「—」，绝不拿 0 冒充。 */
+    function cardAggregate(stocks) {
         var todaySum = 0;
         var todayCount = 0;
         var cumSum = 0;
@@ -96,36 +99,37 @@
             + '</div>';
     }
 
-    /* ---------------- 单个批次 ---------------- */
-    function batchHtml(date, collector) {
-        var batch = store.state.db[date] || { '优选组': [], '落选组': [] };
-        var html = '<div class="feed-batch">';
-        html += '<div class="batch-date-divider">' + util.escapeHTML(date) + '</div>';
+    /* ---------------- 单个批次（一张卡片） ---------------- */
+    function cardHtml(date, collector) {
+        var stocks = store.stocksOf(date);
+        if (!stocks.length) return '';       // 空批次不出现空卡片
+        if (collector) stocks.forEach(function (stock) { collector.push(stock); });
 
-        store.GROUPS.forEach(function (groupName) {
-            var stocks = Array.isArray(batch[groupName]) ? batch[groupName] : [];
-            if (collector) stocks.forEach(function (stock) { collector.push(stock); });
+        var agg = cardAggregate(stocks);
+        var isOpen = date === expandedDate;
+        var bodyId = 'cardBody-' + date;
 
-            var agg = groupAggregate(stocks);
-
-            html += '<div class="group-block" data-group="' + util.escapeHTML(groupName) + '">'
-                + '<div class="group-header">'
-                + '<div class="group-heading">'
-                + '<span class="group-name">' + groupName + '</span>'
-                + '<span class="group-count" aria-label="' + stocks.length + ' 只标的">' + stocks.length + '</span>'
-                + '</div>'
-                + '<div class="group-perf" aria-label="组内平均">'
-                + perfCell(agg.today, '今日')
-                + perfCell(agg.cumulative, '累计')
-                + '</div>'
-                + '</div>'
-                + (stocks.length
-                    ? stocks.map(function (s) { return rowHtml(s, groupName, date); }).join('')
-                    : '<div class="empty-state">暂无推荐标的</div>')
-                + '</div>';
-        });
-
-        return html + '</div>';
+        return '<section class="feed-card' + (isOpen ? ' is-open' : '') + '" data-date="' + util.escapeHTML(date) + '">'
+            + '<button class="card-head" type="button"'
+            + ' aria-expanded="' + (isOpen ? 'true' : 'false') + '"'
+            + ' aria-controls="' + bodyId + '"'
+            + ' aria-label="' + util.escapeHTML(date) + '，' + stocks.length + ' 只标的，点击' + (isOpen ? '收起' : '展开') + '">'
+            + '<span class="card-heading">'
+            + '<span class="card-date">' + util.escapeHTML(date) + '</span>'
+            + '<span class="card-count">' + stocks.length + '</span>'
+            + '<svg class="icon card-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>'
+            + '</span>'
+            + '<span class="card-perf">'
+            + perfCell(agg.today, '今日')
+            + perfCell(agg.cumulative, '累计')
+            + '</span>'
+            + '</button>'
+            + '<div class="card-body" id="' + bodyId + '">'
+            + '<div class="card-body-inner">'
+            + stocks.map(function (stock) { return rowHtml(stock, date); }).join('')
+            + '</div>'
+            + '</div>'
+            + '</section>';
     }
 
     /* ---------------- 行情同步 ----------------
@@ -149,21 +153,20 @@
         });
     }
 
-    /** 行情回填后重算组级汇总（否则组头的平均收益会停留在同步前的状态） */
-    function refreshGroupHeader(block) {
-        if (!block) return;
-        var group = block.dataset.group;
+    /** 行情回填后重算卡头汇总（否则今日/累计会停留在同步前的状态） */
+    function refreshCardHead(card) {
+        if (!card) return;
+        var date = card.dataset.date;
         var stocks = [];
-
-        Array.prototype.forEach.call(block.querySelectorAll('.stock-row'), function (row) {
-            var found = store.findStock(row.dataset.date, group, row.dataset.stock);
+        Array.prototype.forEach.call(card.querySelectorAll('.stock-row'), function (row) {
+            var found = store.findStock(date, row.dataset.stock);
             if (found) stocks.push(found);
         });
 
-        var perf = block.querySelector('.group-perf');
+        var perf = card.querySelector('.card-perf');
         if (!perf) return;
 
-        var agg = groupAggregate(stocks);
+        var agg = cardAggregate(stocks);
         perf.innerHTML = perfCell(agg.today, '今日') + perfCell(agg.cumulative, '累计');
     }
 
@@ -174,12 +177,37 @@
         for (var i = 0; i < rows.length; i++) {
             if (rows[i].dataset.stock !== stock.id) continue;
 
-            var block = rows[i].closest('.group-block');
+            var card = rows[i].closest('.feed-card');
             var holder = document.createElement('div');
-            holder.innerHTML = rowHtml(stock, rows[i].dataset.group, rows[i].dataset.date);
+            holder.innerHTML = rowHtml(stock, rows[i].dataset.date);
             rows[i].parentNode.replaceChild(holder.firstElementChild, rows[i]);
-            refreshGroupHeader(block);
+            refreshCardHead(card);
             return;
+        }
+    }
+
+    /* ---------------- 展开 / 收起 ----------------
+       只允许一张展开：先全关，再打开目标那张。
+       收起后不留「全部展开」状态 —— 卡头本身就是汇总信息，全收起也读得懂。 */
+    function toggleCard(card) {
+        if (!card) return;
+        var date = card.dataset.date;
+        var willOpen = !card.classList.contains('is-open');
+
+        var all = scroller().querySelectorAll('.feed-card');
+        Array.prototype.forEach.call(all, function (item) {
+            item.classList.remove('is-open');
+            var head = item.querySelector('.card-head');
+            if (head) head.setAttribute('aria-expanded', 'false');
+        });
+
+        if (willOpen) {
+            card.classList.add('is-open');
+            var head = card.querySelector('.card-head');
+            if (head) head.setAttribute('aria-expanded', 'true');
+            expandedDate = date;
+        } else {
+            expandedDate = '';
         }
     }
 
@@ -198,7 +226,7 @@
         var pageStocks = [];
         for (var i = 0; i < PAGE_SIZE; i++) {
             if (cursor >= dates.length) { hasMore = false; break; }
-            html += batchHtml(dates[cursor], pageStocks);
+            html += cardHtml(dates[cursor], pageStocks);
             cursor++;
         }
         if (html) list.insertAdjacentHTML('beforeend', html);
@@ -231,7 +259,7 @@
         if (!sentinel) return;
 
         observer = new IntersectionObserver(function (entries) {
-            if (entries[0].isIntersecting && !loading && hasMore && store.state.tab === 'batch') {
+            if (entries[0].isIntersecting && !loading && hasMore) {
                 appendPage();
             }
         }, { root: scroller(), threshold: 0.1 });
@@ -239,7 +267,7 @@
     }
 
     /* ---------------- 对外接口 ---------------- */
-    /** 从指定日期开始重新渲染（用于切换日期 / 切回每日 Tab） */
+    /** 从指定日期开始重新渲染（用于切换日期 / 切换分组） */
     function resetTo(date) {
         disconnectObserver();
         loading = false;
@@ -249,19 +277,24 @@
         if (!dates.length) {
             var list = util.el('feedList');
             if (list) {
+                var group = store.activeGroup();
                 list.innerHTML = '<div class="empty-card">'
-                    + '<div class="empty-title">还没有推荐记录</div>'
-                    + '<div class="empty-desc">点右下角 + 录入第一条，行情会自动同步并计算收益</div>'
+                    + '<div class="empty-title">「' + util.escapeHTML(group ? group.name : '当前分组') + '」还没有推荐记录</div>'
+                    + '<div class="empty-desc">点底部 + 录入第一条，行情会自动同步并计算收益</div>'
                     + '</div>';
             }
             hasMore = false;
             cursor = 0;
+            expandedDate = null;
             return;
         }
 
         var index = dates.indexOf(date);
         cursor = index > 0 ? index : 0;
         hasMore = cursor < dates.length;
+
+        // 最新那张默认展开：列表从哪天开始渲染，就默认展开哪天
+        expandedDate = dates[cursor] || '';
 
         appendPage();
     }
@@ -273,14 +306,17 @@
         hasMore = true;
     }
 
-    /** 绑定一次行点击/键盘事件（事件委托，避免每行挂 onclick） */
+    /** 绑定一次事件（事件委托，避免每张卡/每行挂 onclick） */
     function bindEvents() {
         var container = scroller();
 
         container.addEventListener('click', function (event) {
+            var head = event.target.closest('.card-head');
+            if (head) { toggleCard(head.closest('.feed-card')); return; }
+
             var row = event.target.closest('.stock-row');
             if (!row) return;
-            BT.drawer.open(row.dataset.date, row.dataset.group, row.dataset.stock);
+            BT.drawer.open(row.dataset.stock);
         });
 
         container.addEventListener('keydown', function (event) {
@@ -288,7 +324,7 @@
             var row = event.target.closest('.stock-row');
             if (!row) return;
             event.preventDefault();
-            BT.drawer.open(row.dataset.date, row.dataset.group, row.dataset.stock);
+            BT.drawer.open(row.dataset.stock);
         });
     }
 
@@ -302,7 +338,7 @@
 
         var stocks = [];
         Array.prototype.forEach.call(scroller().querySelectorAll('.stock-row'), function (row) {
-            var found = store.findStock(row.dataset.date, row.dataset.group, row.dataset.stock);
+            var found = store.findStock(row.dataset.date, row.dataset.stock);
             if (found) stocks.push(found);
         });
         if (!stocks.length) return Promise.resolve();

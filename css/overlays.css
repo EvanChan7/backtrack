@@ -8,8 +8,6 @@
 .drawer-overlay,
 .modal {
     background: rgba(0, 0, 0, .64);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
 }
 
 .calendar-overlay,
@@ -63,7 +61,8 @@
     z-index: 201;
     padding: 25px 18px max(25px, var(--safe-b));
     border-radius: 26px 26px 0 0;
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, .32);
+    /* 不加投影：面板收起时 translateY(100%) 会让向上的投影渗进页面底部，
+       看起来像一层黑色渐变蒙层。全局只用纯色。 */
     transform: translateY(100%);
 }
 /* 进场：减速曲线 + 内容分层上浮；出场沿用基类的短曲线 */
@@ -173,7 +172,6 @@
     border-radius: 27px 27px 0 0;
     overflow: hidden;
     background: #111113;
-    box-shadow: 0 -12px 44px rgba(0, 0, 0, .4);
     transform: translateY(100%);
 }
 .drawer.active {
@@ -408,7 +406,6 @@
     border: 1px solid rgba(255, 255, 255, .07);
     border-radius: 25px;
     background: var(--bg-surface);
-    box-shadow: 0 18px 60px rgba(0, 0, 0, .45);
     opacity: 0;
     transform: translateY(10px) scale(.965);
     transition: opacity .2s var(--ease), transform .2s var(--ease-sheet);
@@ -447,8 +444,7 @@
 /* 只有真正的输入框在聚焦时描边；按钮类控件（日期 / 组别）不出现蓝框 */
 input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 
-/* 日期字段：外观与其它输入框一致，但点击弹出滚轮而不是系统日历 */
-.date-field {
+/* 日期字段：外观与其它输入框一致，但点击弹出滚轮而不是系统日历 */.date-field {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -469,25 +465,6 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 }
 .date-field:active { background: var(--bg-hover); }
 
-/* 组别字段：外观同输入框，点击从底部升起选项面板 */
-.select-field {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    text-align: left;
-    transition: background var(--dur) var(--ease);
-}
-.select-field .icon {
-    width: 16px;
-    height: 16px;
-    color: var(--text-tertiary);
-}
-.select-field span {
-    font-size: 14px;
-    letter-spacing: -.01em;
-}
-.select-field:active { background: var(--bg-hover); }
 .form-hint {
     margin: 0 0 11px;
     color: var(--text-secondary);
@@ -507,15 +484,9 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 }
 .btn-submit:active { background: #0875E5; }
 .btn-submit[disabled] { opacity: .6; }
-.btn-cancel {
-    width: 100%;
-    padding: 12px;
-    color: var(--text-secondary);
-    font-size: 14px;
-}
 
 /* ================= 日期滚轮选择器（三列：年 / 月 / 日） =================
-   移动端惯用形态：从底部升起的面板 + 中央高亮行 + 上下渐隐。
+   移动端惯用形态：从底部升起的面板 + 中央高亮行。
    滚动由原生 scroll + scroll-snap 驱动，只在停止后读取落点，
    所以触屏惯性、鼠标滚轮、触控板都能直接用，不需要自己写惯行动画。 */
 .picker {
@@ -547,7 +518,6 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     padding-bottom: var(--safe-b);
     border-radius: 24px 24px 0 0;
     background: #1C1C1E;
-    box-shadow: 0 -18px 50px rgba(0, 0, 0, .5);
     will-change: transform;
     transform: translateY(100%);
     transition: transform var(--dur-sheet-out) var(--ease-sheet);
@@ -587,9 +557,7 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     display: flex;
     height: calc(var(--wheel-item-h) * var(--wheel-rows) + 8px);
     padding: 0 12px 8px;
-    /* 上下两端渐隐，制造「滚筒」的纵深 */
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24%, #000 76%, transparent 100%);
-    mask-image: linear-gradient(180deg, transparent 0, #000 24%, #000 76%, transparent 100%);
+    /* 保持扁平：不做上下渐隐遮罩 */
 }
 
 /* 中央选中行的高亮带 */
@@ -709,9 +677,7 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 .sheet-options {
     overflow: hidden;
     border-radius: 16px;
-    background: rgba(44, 44, 46, .96);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    backdrop-filter: blur(24px) saturate(160%);
+    background: #2C2C2E;
 }
 .sheet-option {
     display: flex;
@@ -749,9 +715,7 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     min-height: 54px;
     margin-top: 8px;
     border-radius: 16px;
-    background: rgba(44, 44, 46, .96);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    backdrop-filter: blur(24px) saturate(160%);
+    background: #2C2C2E;
     color: var(--accent);
     font-size: 16px;
     font-weight: 600;

@@ -29,27 +29,6 @@
     font-size: 11px;
 }
 
-.sidebar-overview {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin: 10px 8px 4px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 600;
-    text-align: left;
-    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-.sidebar-overview .icon { width: 17px; height: 17px; color: var(--text-tertiary); }
-.sidebar-overview:hover { background: rgba(255, 255, 255, .05); color: var(--text-primary); }
-.sidebar-overview.active {
-    background: rgba(10, 132, 255, .14);
-    color: var(--text-primary);
-}
-.sidebar-overview.active .icon { color: var(--accent); }
-
 .sidebar-nav {
     position: relative;      /* 供「滚动到选中项」计算 offsetTop */
     flex: 1;
@@ -155,18 +134,22 @@
     }
 
     .view-container {
-        padding: calc(var(--toolbar-h) + 14px) 16px calc(var(--fab-size) + 42px);
+        padding: 18px 16px calc(var(--dock-h) + 34px);
         gap: 14px;
     }
-
     /* 内容宽度封顶，避免超宽屏下每行拉成一条 */
     #feedList,
-    .dashboard-wrapper,
     .loading-more { width: 100%; max-width: 1060px; margin-inline: auto; }
 
     #feedList { gap: 14px; }
 
-    .batch-date-divider { padding: 8px 8px 2px; font-size: 20px; }
+    .card-head {
+        grid-template-columns: minmax(180px, .9fr) var(--perf-col);
+        gap: 16px;
+        min-height: 68px;
+        padding: 13px 18px;
+    }
+    .card-date { font-size: 20px; }
 
     .stock-row {
         grid-template-columns: minmax(180px, .9fr) minmax(280px, 1.1fr);
@@ -178,35 +161,14 @@
     .stock-name { font-size: 16px; }
     .stock-meta { font-size: 12px; }
 
-    /* 组头与行共用同一套列宽，桌面端也要跟着改，否则右列会错位 */
-    .group-header {
-        grid-template-columns: minmax(180px, .9fr) minmax(280px, 1.1fr);
-        gap: 16px;
-        padding: 10px 18px 9px;
-    }
-    .group-name { font-size: 14.5px; }
-
     .track-summary { grid-template-columns: minmax(0, 1fr) var(--perf-col); gap: 16px; }
     .mini-chart { height: 50px; max-width: 260px; margin-left: auto; }
     .perf-val { font-size: 16px; }
     .perf-label { font-size: 11.5px; }
     .performance { gap: 10px; }
 
-    /* 两张组卡片各占一半，说明文字与数据卡片各自独占一行。
-       必须有 flex-wrap：否则「100% 宽」的第三块会把前两张挤成竖排文字。 */
-    .dashboard-wrapper {
-        flex-direction: row;
-        flex-wrap: wrap;
-        gap: 14px;
-        align-items: flex-start;
-    }
-    .dash-group-card { flex: 1 1 calc(50% - 7px); min-width: 0; }
-    .pnl-note--standalone { flex: 1 0 100%; order: 3; padding: 0 2px; }
-    .data-tools-card { flex: 1 0 100%; order: 4; }
-
-    /* FAB 在桌面上稍微离边远一点 */
-    .fab-add { right: 24px; bottom: 24px; }
-    .back-latest { bottom: 24px; }
+    /* 桌面端：沿用全局水平居中，只把离底距离加大 */
+    .dock { bottom: 20px; gap: 10px; }
 
     /* 抽屉改为右侧滑出 */
     .drawer {
@@ -231,7 +193,6 @@
         width: 332px;
         padding: 18px;
         border-radius: 22px;
-        box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
         transform: translateY(12px) scale(.98);
         opacity: 0;
         pointer-events: none;
@@ -256,7 +217,6 @@
         border: 1px solid rgba(255, 255, 255, .09);
         border-radius: 20px;
         background: #2C2C2E;
-        box-shadow: 0 26px 70px rgba(0, 0, 0, .6);
         transform: translateY(-8px) scale(.98);
         transition: transform .2s var(--ease), opacity .2s var(--ease);
         opacity: 0;
@@ -279,7 +239,7 @@
 
 /* ---------------- 大屏微调 ---------------- */
 @media (min-width: 1280px) {
-    #feedList, .dashboard-wrapper, .loading-more { max-width: 1180px; }
+    #feedList, .loading-more { max-width: 1180px; }
     .toolbar { padding-inline: 28px; }
     .view-container { padding-inline: 28px; }
 }

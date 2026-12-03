@@ -73,9 +73,6 @@
         var delta = validPoints[validPoints.length - 1].price - basePrice;
         var color = delta > 0 ? '#FF453A' : delta < 0 ? '#30D158' : '#98989D';
 
-        var safeId = String(stockId).replace(/[^a-zA-Z0-9_-]/g, '_');
-        var gradientId = 'spark-fill-' + safeId;
-
         var body = segments.map(function (segment) {
             var linePath = segment.map(function (pt, i) {
                 return (i ? 'L' : 'M') + ' ' + pt.x.toFixed(2) + ' ' + pt.y.toFixed(2);
@@ -96,7 +93,7 @@
                     + ' stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
             }
 
-            return (areaPath ? '<path d="' + areaPath + '" fill="url(#' + gradientId + ')"/>' : '')
+            return (areaPath ? '<path d="' + areaPath + '" fill="' + color + '" fill-opacity=".12"/>' : '')
                 + (isLine
                     ? '<path d="' + linePath + '" fill="none" stroke="' + color + '" stroke-width="1.8"'
                         + ' stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'
@@ -110,13 +107,6 @@
 
         return '<svg class="mini-chart" viewBox="0 0 ' + VIEW_W + ' ' + VIEW_H + '"'
             + ' preserveAspectRatio="none" role="img" aria-label="' + aria + '">'
-            + '<defs>'
-            + '<linearGradient id="' + gradientId + '" x1="0" y1="0" x2="0" y2="1">'
-            + '<stop offset="0%" stop-color="' + color + '" stop-opacity="0.24"/>'
-            + '<stop offset="70%" stop-color="' + color + '" stop-opacity="0.07"/>'
-            + '<stop offset="100%" stop-color="' + color + '" stop-opacity="0.01"/>'
-            + '</linearGradient>'
-            + '</defs>'
             /* 0% 基准线：让还没走到的右侧区域仍然是「图表」，而不是一块空白 */
             + '<path d="M 0 ' + midY + ' L ' + VIEW_W + ' ' + midY + '" fill="none"'
             + ' stroke="rgba(255,255,255,.07)" stroke-width="1" vector-effect="non-scaling-stroke"/>'

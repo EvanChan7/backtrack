@@ -32,20 +32,20 @@
   assets/favicon.svg         浏览器标签图标
   css/tokens.css             设计令牌：颜色、间距、控件高度（改主题只改这里）
   css/base.css               重置、布局骨架、通用工具类
-  css/components.css         工具栏、胶囊、列表卡片、悬浮按钮、总览
+  css/components.css         工具栏、胶囊、日期卡片、底部 Dock、分组菜单
   css/overlays.css           日历面板、详情抽屉、录入弹窗、滚轮选择器
   css/desktop.css            ≥768px 适配（侧边栏 + 加宽留白）
   assets/fonts/              MiSans 数字字体子集（regular=大数字 / normal=小数字）
   js/core/utils.js           纯函数工具 + Toast
-  js/core/quote.js           行情/收益计算口径（列表、总览、抽屉共用）
+  js/core/quote.js           行情/收益计算口径（列表、抽屉共用）
   js/data/market.js          行情数据层：东方财富公开接口 + 限速/缓存/重试/熔断
-  js/data/store.js           数据仓库、本机持久化、备份导入导出
+  js/data/store.js           数据仓库（分组 + 记录）、本机持久化
   js/ui/sparkline.js         列表迷你走势图
-  js/ui/action-sheet.js      底部动作面板（组别选择）
+  js/ui/action-sheet.js      底部动作面板（选项单选）
   js/ui/wheel-date.js        年/月/日 三列滚轮日期选择器
-  js/views/feed.js           每日批次流
-  js/views/dashboard.js      总览统计
+  js/views/feed.js           每日批次流（日期卡片 + 单开手风琴）
   js/views/sidebar.js        桌面端日期树
+  js/features/groups.js      分组切换（底部 Dock 内的向上弹层）
   js/features/calendar.js    日期选择器
   js/features/drawer.js      个股详情
   js/features/add-stock.js   录入推荐
@@ -110,8 +110,17 @@
     </symbol>
 
     <!-- 概览 -->
-    <symbol id="i-grid" viewBox="0 0 24 24">
-        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z"/>
+    <!-- 分组（叠层） -->
+    <symbol id="i-layers" viewBox="0 0 24 24">
+        <rect x="3.5" y="4" width="17" height="4.8" rx="2.4" fill="currentColor" stroke="none"/>
+        <rect x="3.5" y="10.1" width="17" height="4.8" rx="2.4" fill="currentColor" stroke="none" opacity=".74"/>
+        <rect x="3.5" y="16.2" width="17" height="4.2" rx="2.1" fill="currentColor" stroke="none" opacity=".5"/>
+    </symbol>
+
+    <!-- 重命名 -->
+    <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0 0-3L17.8 5a2.1 2.1 0 0 0-3 0L4 15.8V20z"/>
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M13.6 6.2l4.2 4.2"/>
     </symbol>
 </svg>
 
@@ -122,21 +131,13 @@
             <span class="sidebar-title">历史交易日</span>
             <span class="sidebar-count" id="sidebarCount">—</span>
         </div>
-        <button class="sidebar-overview" id="sidebarOverview" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
-            <span>策略总览</span>
-        </button>
         <nav class="sidebar-nav" id="pcTreeNav" aria-label="按日期浏览"></nav>
     </aside>
 
     <!-- ============ 主内容 ============ -->
     <main class="main-content">
-        <!-- 工具栏：移动端与桌面端共用同一份 DOM -->
-        <div class="toolbar">
-            <div class="tab-group" role="tablist" aria-label="视图切换">
-                <button class="tab-btn active" type="button" role="tab" data-tab="batch" aria-selected="true">每日</button>
-                <button class="tab-btn" type="button" role="tab" data-tab="dashboard" aria-selected="false">总览</button>
-            </div>
+        <!-- 工具栏：日期胶囊暂时隐藏（保留代码，后续需要时去掉 hidden 即可） -->
+        <div class="toolbar" hidden>
             <button class="date-pill" id="datePill" type="button" aria-label="选择历史日期">
                 <span id="datePillText">选择日期</span>
                 <svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>
@@ -150,16 +151,30 @@
             <div class="loading-more" id="loadingIndicator" hidden>已到最早记录</div>
         </div>
 
-        <!-- 回到最新：底部居中，尺寸与 + 按钮一致 -->
+        <!-- 回到最新：浮在 Dock 正上方 -->
         <button class="back-latest" id="backToLatest" type="button">
             <svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg>
             <span>回到最新</span>
         </button>
 
-        <!-- 添加：悬浮右下角，仅保留 + -->
-        <button class="fab-add" id="fabAdd" type="button" aria-label="添加推荐">
-            <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
-        </button>
+        <!-- ============ 底部悬浮 Dock：只有分组 + 添加，整体居中 ============ -->
+        <div class="dock" id="bottomDock">
+            <nav class="dock-bar" aria-label="分组与新增">
+                <div class="group-switch" id="groupSwitch">
+                    <button class="group-tab" id="groupBtn" type="button"
+                            aria-haspopup="true" aria-expanded="false" aria-label="切换分组">
+                        <svg class="icon group-ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+                        <span class="group-tab-name" id="groupBtnName">自选</span>
+                        <svg class="icon group-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                    </button>
+                </div>
+            </nav>
+            <button class="dock-fab" id="fabAdd" type="button" aria-label="添加推荐">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+            </button>
+            <!-- 菜单挂在 Dock 上而不是胶囊里：水平居中，小屏也不会顶出屏幕 -->
+            <div class="group-menu" id="groupMenu" role="group" aria-label="分组列表" hidden></div>
+        </div>
     </main>
 </div>
 
@@ -240,24 +255,9 @@
             <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
         </div>
 
-        <div class="form-group">
-            <label for="groupBtn">归入组别</label>
-            <!-- 外观与输入框一致，点击从底部升起选项面板（原生 select 在移动端不可控） -->
-            <button class="form-control select-field" id="groupBtn" type="button" aria-haspopup="dialog">
-                <span id="groupText">优选组</span>
-                <svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
-            </button>
-            <input type="hidden" id="selectGroup" value="优选组">
-        </div>
-
-        <p class="form-hint">行情数据来自东方财富公开接口，保存后自动同步前复权日线并计算收益；取不到数据时显示「—」，不会生成虚假收益。</p>
-
         <button class="btn-submit" id="btnConfirmAdd" type="button">保存推荐</button>
-        <button class="btn-cancel" id="btnCancelAdd" type="button">取消</button>
     </div>
 </div>
-
-<input type="file" id="backupFileInput" accept="application/json,.json" hidden>
 
 <!-- ============ 日期滚轮选择器（录入推荐使用） ============ -->
 <div class="picker" id="datePicker" hidden>
@@ -286,8 +286,8 @@
 <script src="js/ui/action-sheet.js"></script>
 <script src="js/ui/wheel-date.js"></script>
 <script src="js/views/feed.js"></script>
-<script src="js/views/dashboard.js"></script>
 <script src="js/views/sidebar.js"></script>
+<script src="js/features/groups.js"></script>
 <script src="js/features/calendar.js"></script>
 <script src="js/features/drawer.js"></script>
 <script src="js/features/add-stock.js"></script>

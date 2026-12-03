@@ -153,7 +153,7 @@
         if (!navEl) return;
 
         var dates = store.state.dates;
-        var signature = dates.length + '|' + (dates[0] || '') + '|' + (dates[dates.length - 1] || '');
+        var signature = store.activeGroupId() + '|' + dates.length + '|' + (dates[0] || '') + '|' + (dates[dates.length - 1] || '');
 
         // 只有数据集变化才重建树，否则只更新高亮
         if (signature !== builtSignature) {
@@ -163,9 +163,6 @@
 
         var count = util.el('sidebarCount');
         if (count) count.textContent = dates.length + ' 个批次';
-
-        var overview = util.el('sidebarOverview');
-        if (overview) overview.classList.toggle('active', store.state.tab === 'dashboard');
 
         // 无论从哪条路径改的日期，都保证它在树里是展开可见的
         ensureAncestorsOpen();
@@ -184,9 +181,8 @@
             var dateBtn = event.target.closest('.nav-date');
             if (dateBtn) {
                 event.preventDefault();
-                if (dateBtn.dataset.date === store.state.selectedDate && store.state.tab === 'batch') return;
+                if (dateBtn.dataset.date === store.state.selectedDate) return;
                 store.setSelectedDate(dateBtn.dataset.date);
-                store.setTab('batch');
                 BT.app.render();
                 return;
             }
@@ -206,14 +202,6 @@
                 applyOpenState();
             }
         });
-
-        var overviewBtn = util.el('sidebarOverview');
-        if (overviewBtn) {
-            overviewBtn.addEventListener('click', function () {
-                store.setTab('dashboard');
-                BT.app.render();
-            });
-        }
     }
 
     BT.sidebar = {

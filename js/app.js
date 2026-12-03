@@ -1,6 +1,7 @@
 /* ============================================================
    app.js — 编排层：串起数据、视图与交互
    启动顺序：store.init() → 绑定事件 → 首屏 render()
+   底部只有「分组」与「添加」；时间定位统一走右上角日期胶囊。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -12,20 +13,11 @@
 
     function scroller() { return util.el('appContent'); }
 
-    /* ---------------- 工具栏 ---------------- */
+    /* ---------------- 顶部日期胶囊 ---------------- */
     function updateToolbar() {
-        var tab = store.state.tab;
-
-        document.querySelectorAll('.tab-btn').forEach(function (btn) {
-            var on = btn.dataset.tab === tab;
-            btn.classList.toggle('active', on);
-            btn.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-
         var pill = util.el('datePill');
-        var isBatch = tab === 'batch';
-        pill.hidden = !isBatch;
-        if (isBatch) util.el('datePillText').textContent = store.state.selectedDate || '选择日期';
+        if (!pill) return;
+        util.el('datePillText').textContent = store.state.selectedDate || '选择日期';
     }
 
     /* ---------------- 回到最新 ---------------- */
@@ -36,13 +28,12 @@
 
         var isOldDate = store.state.dates.length > 0 && store.state.selectedDate !== store.state.dates[0];
         var scrolled = box.scrollTop > SCROLL_HINT;
-        btn.classList.toggle('visible', store.state.tab === 'batch' && (isOldDate || scrolled));
+        btn.classList.toggle('visible', isOldDate || scrolled);
     }
 
     function goToLatest() {
         if (!store.state.dates.length) { util.showToast('暂无历史记录'); return; }
         store.setSelectedDate(store.state.dates[0]);
-        store.setTab('batch');
         render({ scrollActive: true });
     }
 
@@ -51,35 +42,24 @@
         options = options || {};
 
         BT.sidebar.render({ scrollActive: !!options.scrollActive });
+        BT.groups.render();
         updateToolbar();
-
-        if (store.state.tab === 'dashboard') {
-            BT.feed.teardown();
-            BT.dashboard.render();
-        } else {
-            BT.feed.resetTo(store.state.selectedDate);
-        }
-
+        BT.feed.resetTo(store.state.selectedDate);
         updateBackToLatest();
+
         if (!options.keepScroll) scroller().scrollTop = 0;
     }
 
     /* ---------------- 事件绑定（只在启动时执行一次） ---------------- */
     function bindGlobalEvents() {
-        document.querySelector('.tab-group').addEventListener('click', function (event) {
-            var btn = event.target.closest('.tab-btn');
-            if (!btn || store.state.tab === btn.dataset.tab) return;
-            store.setTab(btn.dataset.tab);
-            render();
-        });
-
         util.el('datePill').addEventListener('click', BT.calendar.open);
         util.el('backToLatest').addEventListener('click', goToLatest);
         scroller().addEventListener('scroll', updateBackToLatest, { passive: true });
 
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') return;
-            // 浮层按层级从高到低关闭：动作面板 → 滚轮 → 日历 → 抽屉 → 录入
+            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
+            if (BT.groups.isOpen()) { BT.groups.close(); return; }
             if (BT.actionSheet.isOpen()) { BT.actionSheet.close(); return; }
             if (BT.dateWheel.isOpen()) { BT.dateWheel.close(); return; }
             BT.calendar.close();
@@ -98,9 +78,8 @@
     }
 
     /* ---------------- 行情自动刷新 ----------------
-       以前只有「打开页面 / 切日期 / 进详情」才会重新取行情，页面放着不动就永远是旧数据。
-       现在交易时段每 3 分钟重拉一次当前列表，收盘后再补 30 分钟，
-       确保当天那根 K 线落地；切到后台或不在「每日批次」页时跳过，不浪费请求。 */
+       交易时段每 3 分钟重拉一次当前列表，收盘后再补 30 分钟，
+       确保当天那根 K 线落地；切到后台时跳过，不浪费请求。 */
     var REFRESH_INTERVAL = 180000;
 
     function inRefreshWindow(now) {
@@ -114,7 +93,6 @@
 
     function autoRefresh() {
         if (document.hidden) return;
-        if (store.state.tab !== 'batch') return;
         if (!inRefreshWindow()) return;
         if (BT.feed) BT.feed.refreshVisible();
     }
@@ -132,6 +110,7 @@
         BT.drawer.bindEvents();
         BT.addStock.bindEvents();
         BT.sidebar.bindEvents();
+        BT.groups.bindEvents();
         BT.feed.bindEvents();
         bindGlobalEvents();
         startAutoRefresh();

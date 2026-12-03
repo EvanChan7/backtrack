@@ -1,0 +1,310 @@
+/* ============================================================
+   features/groups.js — 分组切换（底部 Dock 内的向上弹层）
+   ------------------------------------------------------------
+   触发按钮显示当前分组名；弹层里可以切组、重命名、删除，底部「新建分组」。
+   样式与交互对齐 radar_split_mobile 的自选分组：向上弹出、打勾、只有可点的东西。
+   状态改动全部交给 store，这里只管 DOM 与交互。
+   ============================================================ */
+(function (BT) {
+    'use strict';
+
+    var util = BT.util;
+    var store = BT.store;
+
+    var root = null;
+    var btn = null;
+    var nameEl = null;
+    var menu = null;
+
+    var open = false;
+    var bound = false;       // 事件只绑一次
+    var edit = null;         // 行内编辑中：{ kind: 'rename' | 'create', id }
+    var confirmId = '';      // 删除确认中的分组 id
+    var focusInput = false;  // 刚进入编辑态：重建后把焦点放进输入框
+    var lastClose = 0;       // 刚关闭的时间戳：防止关面板那一下又被触发按钮打开
+
+    function groups() { return store.groups(); }
+    function isComposing(event) {
+        return event.isComposing || event.keyCode === 229;
+    }
+
+    /* ---------------- 面板 HTML ---------------- */
+    function rowHtml(group) {
+        var esc = util.escapeHTML;
+
+        if (edit && edit.kind === 'rename' && edit.id === group.id) {
+            return '<div class="grp-row" data-gid="' + esc(group.id) + '">'
+                + '<input class="grp-input" type="text" maxlength="' + store.GROUP_NAME_MAX + '"'
+                + ' value="' + esc(group.name) + '" aria-label="分组名称">'
+                + '</div>';
+        }
+
+        var count = store.countStocks(group.id);
+        var active = group.id === store.activeGroupId();
+
+        /* 只剩一个分组时不给删除按钮（分组至少要留一个）。
+           删不掉也要占位，否则右侧只数会左右跳一格。 */
+        var del = groups().length > 1
+            ? '<button class="grp-ico" type="button" data-act="remove"'
+                + ' aria-label="删除「' + esc(group.name) + '」" title="删除分组（组内记录一并删除）">'
+                + '<svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>'
+            : '<span class="grp-ico is-ph" aria-hidden="true"></span>';
+
+        return '<div class="grp-row' + (active ? ' active' : '') + '" data-gid="' + esc(group.id) + '">'
+            + '<button class="grp-pick" type="button" role="radio" aria-checked="' + (active ? 'true' : 'false') + '">'
+            + '<span class="grp-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>'
+            + '<span class="grp-name">' + esc(group.name) + '</span>'
+            + (count ? '<span class="grp-n">' + count + '</span>' : '')
+            + '</button>'
+            + '<button class="grp-ico" type="button" data-act="rename"'
+                + ' aria-label="重命名「' + esc(group.name) + '」" title="重命名">'
+                + '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button>'
+            + del
+            + '</div>';
+    }
+
+    function confirmHtml(group) {
+        var count = store.countStocks(group.id);
+        var sub = count
+            ? '组内 ' + count + ' 只记录会一并删除，其他分组不受影响'
+            : '删除后不可恢复';
+
+        return '<div class="grp-confirm" data-gid="' + util.escapeHTML(group.id) + '">'
+            + '<p class="grp-ctitle">删除「' + util.escapeHTML(group.name) + '」？</p>'
+            + '<p class="grp-csub">' + sub + '</p>'
+            + '<div class="grp-cbtns">'
+            + '<button class="grp-mini" type="button" data-act="del-cancel">取消</button>'
+            + '<button class="grp-mini danger" type="button" data-act="del-ok">删除</button>'
+            + '</div>'
+            + '</div>';
+    }
+
+    function footHtml() {
+        if (edit && edit.kind === 'create') {
+            return '<div class="grp-row grp-row--edit">'
+                + '<input class="grp-input" type="text" maxlength="' + store.GROUP_NAME_MAX + '"'
+                + ' placeholder="新分组名称" aria-label="新分组名称">'
+                + '</div>';
+        }
+        return '<button class="grp-new" type="button" data-act="new">'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建分组</button>';
+    }
+
+    function build() {
+        var html = '';
+        var pending = null;
+
+        groups().forEach(function (group) {
+            if (confirmId && group.id === confirmId) { pending = group; return; }
+            html += rowHtml(group);
+        });
+
+        /* 确认条放最后：它比普通行高，插在列表中间会把整张面板顶来顶去 */
+        html += pending ? confirmHtml(pending) : footHtml();
+        menu.innerHTML = html;
+
+        if (focusInput) {
+            focusInput = false;
+            var input = menu.querySelector('.grp-input');
+            if (input) {
+                input.focus();
+                if (edit && edit.kind === 'rename') input.select();
+            }
+        }
+    }
+
+    function rebuild() { build(); }
+
+    /* ---------------- 开关 ---------------- */
+    function setOpen(on) {
+        on = !!on;
+        if (on === open) return;
+        open = on;
+
+        menu.hidden = !open;
+        root.classList.toggle('open', open);
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        // 整条胶囊一起变亮，按钮内部不再套一层带留边的高亮块
+        var dock = util.el('bottomDock');
+        if (dock) dock.classList.toggle('menu-open', open);
+
+        if (open) {
+            focusInput = false;
+            rebuild();
+        } else {
+            lastClose = Date.now();
+        }
+    }
+
+    function close() {
+        edit = null;
+        confirmId = '';
+        setOpen(false);
+    }
+
+    /* ---------------- 编辑 ---------------- */
+    function flushEdit() {
+        if (!edit) return true;
+        var input = menu.querySelector('.grp-input');
+        var value = input ? input.value : '';
+        return edit.kind === 'rename' ? commitRename(value) : commitCreate(value);
+    }
+
+    function commitRename(value) {
+        if (!edit || edit.kind !== 'rename') return true;
+        var id = edit.id;
+        edit = null;
+
+        var clean = String(value || '').trim();
+        var changed = clean && store.renameGroup(id, clean);
+
+        if (changed) {
+            store.persist(false);
+            render();          // 改的可能是当前分组：Dock 上的名字要同步
+        } else {
+            if (clean) util.showToast('分组名重复了，换一个');
+            rebuild();
+        }
+
+        return !!changed;
+    }
+
+    function commitCreate(value) {
+        if (!edit || edit.kind !== 'create') return true;
+        edit = null;
+
+        var clean = String(value || '').trim();
+        if (!clean) { rebuild(); return false; }     // 空名字就是取消，不建「分组 1」
+
+        var group = store.addGroup(clean);
+        if (!group) { util.showToast('分组名重复了，换一个'); rebuild(); return false; }
+
+        store.setActiveGroup(group.id);
+        store.persist(false);
+        rebuild();
+        setOpen(false);
+        if (BT.app) BT.app.render();
+        util.showToast('已新建分组「' + group.name + '」');
+        return true;
+    }
+
+    function cancelEdit() {
+        edit = null;
+        rebuild();
+    }
+
+    /* ---------------- 交互 ---------------- */
+    function onMenuClick(event) {
+        var actEl = event.target.closest('[data-act]');
+        var rowEl = event.target.closest('.grp-row, .grp-confirm');
+
+        if (actEl) {
+            var act = actEl.dataset.act;
+            var gid = rowEl ? rowEl.dataset.gid : '';
+
+            if (act === 'new') { edit = { kind: 'create', id: '' }; focusInput = true; rebuild(); return; }
+            if (act === 'rename') { edit = { kind: 'rename', id: gid }; focusInput = true; rebuild(); return; }
+            if (act === 'remove') { confirmId = gid; rebuild(); return; }
+            if (act === 'del-cancel') { confirmId = ''; rebuild(); return; }
+            if (act === 'del-ok') {
+                var group = store.groupById(gid);
+                confirmId = '';
+                if (group && store.removeGroup(gid)) {
+                    store.persist(false);
+                    rebuild();
+                    if (BT.app) BT.app.render();
+                    util.showToast('已删除分组「' + group.name + '」');
+                } else {
+                    util.showToast('至少要保留一个分组');
+                }
+                return;
+            }
+            return;
+        }
+
+        var pick = event.target.closest('.grp-pick');
+        if (pick && rowEl && !confirmId) {
+            var target = rowEl.dataset.gid;
+            if (target !== store.activeGroupId()) {
+                store.setActiveGroup(target);
+                store.persist(false);
+                if (BT.app) BT.app.render({ scrollActive: true });
+            }
+            setOpen(false);
+            btn.focus();
+        }
+    }
+
+    function onMenuKey(event) {
+        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (isComposing(event)) return;      // 输入法选字的回车不算提交
+
+        var input = event.target;
+        if (!input || !input.classList || !input.classList.contains('grp-input')) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (event.key === 'Escape') { cancelEdit(); return; }
+        flushEdit();
+    }
+
+    /* 点面板外面：先把正在敲的名字落盘，再收起 */
+    function onDocPointerDown(event) {
+        if (!open) return;
+        // 菜单已移出 groupSwitch，这里要额外放行菜单内部点击
+        if (root.contains(event.target) || menu.contains(event.target)) return;
+        flushEdit();
+        setOpen(false);
+    }
+
+    function onDocKey(event) {
+        if (!open || event.key !== 'Escape') return;
+        if (confirmId) { confirmId = ''; rebuild(); return; }
+        setOpen(false);
+        btn.focus();
+    }
+
+    /* ---------------- 渲染 ---------------- */
+    function render() {
+        if (!nameEl) return;
+
+        var group = store.activeGroup();
+        var name = group ? group.name : '分组';
+        nameEl.textContent = name;
+        btn.setAttribute('aria-label', '当前分组「' + name + '」，点击切换或管理分组');
+        if (btn.title !== name) btn.title = name;
+
+        if (open) rebuild();
+    }
+
+    function bindEvents() {
+        if (bound) return;
+        bound = true;
+
+        root = util.el('groupSwitch');
+        btn = util.el('groupBtn');
+        nameEl = util.el('groupBtnName');
+        menu = util.el('groupMenu');
+        if (!root || !btn || !menu) return;
+
+        btn.addEventListener('click', function (event) {
+            event.stopPropagation();
+            if (Date.now() - lastClose < 320) return;   // 刚被「新建分组」关掉，这一下不要又打开
+            setOpen(!open);
+        });
+
+        menu.addEventListener('click', onMenuClick);
+        menu.addEventListener('keydown', onMenuKey);
+        /* pointerdown 而不是 click：点页面别处时面板立刻收起，不用等 mouseup */
+        document.addEventListener('pointerdown', onDocPointerDown, true);
+        document.addEventListener('keydown', onDocKey);
+    }
+
+    BT.groups = {
+        render: render,
+        bindEvents: bindEvents,
+        close: close,
+        isOpen: function () { return open; }
+    };
+})(window.BT);
