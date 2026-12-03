@@ -41,24 +41,31 @@
 
         var count = store.countStocks(group.id);
         var active = group.id === store.activeGroupId();
+        var system = store.isSystemGroup(group.id);
 
-        /* 只剩一个分组时不给删除按钮（分组至少要留一个）。
-           删不掉也要占位，否则右侧只数会左右跳一格。 */
-        var del = groups().length > 1
-            ? '<button class="grp-ico" type="button" data-act="remove"'
+        /* 系统组（收藏）不给改名/删除，但仍占住两个图标位，避免右侧只数换位；
+           普通分组只剩一个时不给删除按钮（分组至少要留一个）。 */
+        var del = system || groups().length <= 1
+            ? '<span class="grp-ico is-ph" aria-hidden="true"></span>'
+            : '<button class="grp-ico" type="button" data-act="remove"'
                 + ' aria-label="删除「' + esc(group.name) + '」" title="删除分组（组内记录一并删除）">'
-                + '<svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>'
-            : '<span class="grp-ico is-ph" aria-hidden="true"></span>';
+                + '<svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>';
+        var rename = system
+            ? '<span class="grp-ico is-ph" aria-hidden="true"></span>'
+            : '<button class="grp-ico" type="button" data-act="rename"'
+                + ' aria-label="重命名「' + esc(group.name) + '」" title="重命名">'
+                + '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button>';
 
-        return '<div class="grp-row' + (active ? ' active' : '') + '" data-gid="' + esc(group.id) + '">'
+        return '<div class="grp-row' + (active ? ' active' : '') + (system ? ' is-system' : '')
+            + '" data-gid="' + esc(group.id) + '"'
+            + (system ? ' title="收藏分组，不可修改"' : '') + '>'
             + '<button class="grp-pick" type="button" role="radio" aria-checked="' + (active ? 'true' : 'false') + '">'
             + '<span class="grp-check" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>'
             + '<span class="grp-name">' + esc(group.name) + '</span>'
-            + (count ? '<span class="grp-n">' + count + '</span>' : '')
+            /* 只数固定占位：空组显示 0，行与行之间的数字列才不会左右跳 */
+            + '<span class="grp-n">' + count + '</span>'
             + '</button>'
-            + '<button class="grp-ico" type="button" data-act="rename"'
-                + ' aria-label="重命名「' + esc(group.name) + '」" title="重命名">'
-                + '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button>'
+            + rename
             + del
             + '</div>';
     }
@@ -175,6 +182,11 @@
 
         var clean = String(value || '').trim();
         if (!clean) { rebuild(); return false; }     // 空名字就是取消，不建「分组 1」
+        if (clean === store.FAVORITES_NAME) {
+            util.showToast('「收藏」是系统分组，换一个名字');
+            rebuild();
+            return false;
+        }
 
         var group = store.addGroup(clean);
         if (!group) { util.showToast('分组名重复了，换一个'); rebuild(); return false; }
@@ -290,6 +302,12 @@
 
         btn.addEventListener('click', function (event) {
             event.stopPropagation();
+            // Dock 是页面切换器：在统计页点「分组」先回到记录流，
+            // 回到记录流后才展开分组菜单（和参考项目的标签切换一致）。
+            if (BT.app && BT.app.activeTab && BT.app.activeTab() !== 'feed') {
+                BT.app.setTab('feed');
+                return;
+            }
             if (Date.now() - lastClose < 320) return;   // 刚被「新建分组」关掉，这一下不要又打开
             setOpen(!open);
         });

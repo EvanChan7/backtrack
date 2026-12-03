@@ -23,6 +23,11 @@
     }
 
     function open() {
+        // 收藏组是系统组，只能从详情页星标进入，不接收手工录入
+        if (store.activeGroupId() === store.FAVORITES_ID) {
+            util.showToast('「收藏」只能从详情页点星标添加');
+            return;
+        }
         setDate(store.state.selectedDate || util.todayISO());
         showHint('');
 

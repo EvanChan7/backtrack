@@ -53,6 +53,21 @@
         return util.isNum(fallback) && Number(fallback) > 0 ? Number(fallback) : null;
     }
 
+    /** 盘中最高累计：全程每根 K 线的最高价相对 D0 收盘的最大涨幅 */
+    function intradayHighCumulative(track) {
+        var base = basePrice(track);
+        if (!base) return null;
+
+        var highest = null;
+        for (var i = 0; i < track.length; i++) {
+            var record = track[i];
+            if (!quote.isValidPrice(record) || !util.isNum(record.high)) continue;
+            var pct = pctFrom(record.high, base);
+            if (pct !== null && (highest === null || pct > highest)) highest = pct;
+        }
+        return highest;
+    }
+
     function cellHtml(label, value, base) {
         var pct = pctFrom(value, base);
         return '<div class="tl-cell">'
@@ -93,7 +108,7 @@
                    重复一遍反而把 header 挤满。 */
                 + '<div class="tl-price-group">'
                 + '<span class="tl-metric">'
-                + '<span class="tl-tag">累计</span>'
+                + '<span class="tl-tag">收盘累计</span>'
                 + '<span class="tl-change ' + quote.trendClass(gain) + '">' + util.formatPercent(gain) + '</span>'
                 + '</span>'
                 + '</div>'
@@ -114,18 +129,33 @@
         return html ? '<div class="timeline">' + html + '</div>' : '';
     }
 
+    function syncFavoriteButton(stockId) {
+        var btn = util.el('drawerFav');
+        if (!btn) return;
+        var on = store.isFavorite(stockId);
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.setAttribute('aria-label', on ? '取消收藏' : '收藏这只标的');
+    }
+
     /** 把一只标的当前的数据铺进抽屉（同步前后各调一次） */
     function renderStock(stock) {
         var metrics = quote.returnsOf(stock);
 
         util.el('drawerName').textContent = stock.name || '未命名标的';
         util.el('drawerCode').textContent = stock.code || '--';
+        syncFavoriteButton(stock.id);
 
         util.el('statDays').textContent = metrics.validCount ? metrics.daysTracked : util.NO_DATA;
 
         var returnEl = util.el('statReturn');
         returnEl.textContent = util.formatPercent(metrics.cumulative);
         returnEl.className = 'stat-val ' + quote.trendClass(metrics.cumulative);
+
+        var highPct = intradayHighCumulative(metrics.track);
+        var highEl = util.el('statHigh');
+        highEl.textContent = util.formatPercent(highPct);
+        highEl.className = 'stat-val stat-val--sm ' + quote.trendClass(highPct);
 
         if (metrics.validCount) {
             /* 最大回撤：按「推荐日收盘买入」的持仓口径，取建仓之后所有
@@ -201,6 +231,19 @@
         drawer.classList.remove('active');
     }
 
+    /** 收藏只存引用：不复制标的，原分组的行情与详情继续共用 */
+    function toggleFavorite() {
+        var found = currentRecord();
+        if (!found) { util.showToast('这条记录可能已被删除'); return; }
+
+        var on = store.toggleFavorite(found.stock.id);
+        syncFavoriteButton(found.stock.id);
+        store.persist(false);
+        util.showToast(on ? '已收藏到「收藏」' : '已取消收藏');
+
+        if (BT.app && BT.app.refreshFavorites) BT.app.refreshFavorites();
+    }
+
     /* ---------------- 编辑 ---------------- */
     /* 面板关闭有 320ms 收起动画，紧接着开下一个面板会打断动画造成闪动，
        所以统一等到动画结束（340ms）再开下一层。 */
@@ -211,7 +254,9 @@
         if (!found) { util.showToast('这条记录可能已被删除'); return; }
 
         var stock = found.stock;
-        var others = store.groups().filter(function (group) { return group.id !== found.groupId; });
+        var others = store.groups().filter(function (group) {
+            return group.id !== found.groupId && !store.isSystemGroup(group.id);
+        });
 
         var options = [{ value: 'date', label: '修改推荐日期' }];
         if (others.length) {
@@ -320,6 +365,7 @@
         drawer = util.el('detailDrawer');
 
         overlay.addEventListener('click', close);
+        util.el('drawerFav').addEventListener('click', toggleFavorite);
         util.el('drawerEdit').addEventListener('click', openEditor);
 
         // 移动端：在抽屉头部向下拖动可关闭

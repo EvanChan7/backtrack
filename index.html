@@ -15,6 +15,11 @@
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
     <link rel="apple-touch-icon" href="assets/favicon.svg">
 
+    <!-- 界面字体（MiSans 拉丁子集）先抢下来，避免首屏数字换一次字体 -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/misans-latin-light.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/misans-latin-normal.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/misans-latin-medium.woff2">
+
     <!-- 样式：tokens（令牌） → base（骨架） → components（组件） → overlays（浮层） → desktop（PC 适配） -->
     <link rel="stylesheet" href="css/tokens.css">
     <link rel="stylesheet" href="css/base.css">
@@ -35,7 +40,7 @@
   css/components.css         工具栏、胶囊、日期卡片、底部 Dock、分组菜单
   css/overlays.css           日历面板、详情抽屉、录入弹窗、滚轮选择器
   css/desktop.css            ≥768px 适配（侧边栏 + 加宽留白）
-  assets/fonts/              MiSans 数字字体子集（regular=大数字 / normal=小数字）
+  assets/fonts/              MiSans 拉丁子集（300 / 400 / 500 三档，只含字母、数字、常用符号）
   js/core/utils.js           纯函数工具 + Toast
   js/core/quote.js           行情/收益计算口径（列表、抽屉共用）
   js/data/market.js          行情数据层：东方财富公开接口 + 限速/缓存/重试/熔断
@@ -80,6 +85,11 @@
         <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/>
     </symbol>
 
+    <!-- 收藏（实心星，和分组图标同为面性） -->
+    <symbol id="i-star" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M12 2.6l2.9 5.9 6.5.95-4.7 4.58 1.1 6.47L12 17.44l-5.8 3.06 1.1-6.47L2.6 9.45l6.5-.95L12 2.6z"/>
+    </symbol>
+
     <!-- 编辑（用户提供的图标，原为 1024 实心风格，fill 交给 currentColor 跟随主题） -->
     <symbol id="i-edit" viewBox="0 0 1024 1024">
         <path fill="currentColor" d="M824.064 253.866667a42.666667 42.666667 0 0 0-60.373333-60.330667l-290.389334 290.389333-18.133333 78.464 78.464-18.090666 290.432-290.432zM703.36 133.12a128 128 0 1 1 181.034667 181.034667L593.92 604.586667a85.333333 85.333333 0 0 1-41.130667 22.784l-78.464 18.133333A85.333333 85.333333 0 0 1 372.053333 543.146667l18.090667-78.421334a85.333333 85.333333 0 0 1 22.784-41.173333l290.432-290.432zM554.666667 170.666667a42.666667 42.666667 0 0 0-42.666667-42.666667H298.666667a170.666667 170.666667 0 0 0-170.666667 170.666667v341.333333a42.666667 42.666667 0 1 0 85.333333 0V298.666667a85.333333 85.333333 0 0 1 85.333334-85.333334h213.333333a42.666667 42.666667 0 0 0 42.666667-42.666666zM225.92 770.261333l0.128-0.085333c15.061333 24.32 41.941333 40.490667 72.618667 40.490667h426.666666a85.333333 85.333333 0 0 0 85.333334-85.333334v-213.333333a42.666667 42.666667 0 1 1 85.333333 0v213.333333a170.666667 170.666667 0 0 1-170.666667 170.666667H298.666667a170.581333 170.581333 0 0 1-149.034667-87.466667l-0.085333-0.128a42.666667 42.666667 0 0 1 76.373333-38.186666z"/>
@@ -117,6 +127,13 @@
         <rect x="3.5" y="16.2" width="17" height="4.2" rx="2.1" fill="currentColor" stroke="none" opacity=".5"/>
     </symbol>
 
+    <!-- 统计（面性柱状，与分组图标同重） -->
+    <symbol id="i-stats" viewBox="0 0 24 24">
+        <rect x="4" y="12" width="4.6" height="8.2" rx="2.3" fill="currentColor"/>
+        <rect x="9.7" y="7.2" width="4.6" height="13" rx="2.3" fill="currentColor" opacity=".74"/>
+        <rect x="15.4" y="4" width="4.6" height="16.2" rx="2.3" fill="currentColor" opacity=".5"/>
+    </symbol>
+
     <!-- 重命名 -->
     <symbol id="i-pencil" viewBox="0 0 24 24">
         <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0 0-3L17.8 5a2.1 2.1 0 0 0-3 0L4 15.8V20z"/>
@@ -128,7 +145,7 @@
     <!-- ============ 桌面端侧边栏 ============ -->
     <aside class="sidebar">
         <div class="sidebar-head">
-            <span class="sidebar-title">历史交易日</span>
+            <span class="sidebar-title" id="sidebarTitle">历史交易日</span>
             <span class="sidebar-count" id="sidebarCount">—</span>
         </div>
         <nav class="sidebar-nav" id="pcTreeNav" aria-label="按日期浏览"></nav>
@@ -157,21 +174,33 @@
             <span>回到最新</span>
         </button>
 
-        <!-- ============ 底部悬浮 Dock：只有分组 + 添加，整体居中 ============ -->
+        <!-- ============ 底部悬浮区：居中 TabBar + 右下角添加按钮 ============ -->
         <div class="dock" id="bottomDock">
-            <nav class="dock-bar" aria-label="分组与新增">
-                <div class="group-switch" id="groupSwitch">
-                    <button class="group-tab" id="groupBtn" type="button"
-                            aria-haspopup="true" aria-expanded="false" aria-label="切换分组">
-                        <svg class="icon group-ic" aria-hidden="true"><use href="#i-layers"></use></svg>
-                        <span class="group-tab-name" id="groupBtnName">自选</span>
-                        <svg class="icon group-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+            <div class="dock-spacer" aria-hidden="true"></div>
+            <nav class="dock-bar dock-glass" aria-label="底部导航">
+                <div class="tabs" id="bottomTabs" role="tablist">
+                    <span class="tab-glider" id="tabGlider" aria-hidden="true"></span>
+                    <div class="group-switch" id="groupSwitch">
+                        <button class="tab group-tab active" id="groupBtn" type="button" role="tab"
+                                aria-selected="true" aria-haspopup="true" aria-expanded="false"
+                                aria-label="切换分组" data-tab="feed">
+                            <svg class="icon tab-ic group-ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+                            <span class="group-tab-name" id="groupBtnName">自选</span>
+                            <svg class="icon group-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                        </button>
+                    </div>
+                    <button class="tab dock-tab" id="statsTab" type="button" role="tab"
+                            aria-selected="false" aria-label="达标统计" data-tab="stats">
+                        <svg class="icon tab-ic" aria-hidden="true"><use href="#i-stats"></use></svg>
+                        <span>统计</span>
                     </button>
                 </div>
             </nav>
-            <button class="dock-fab" id="fabAdd" type="button" aria-label="添加推荐">
-                <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
-            </button>
+            <div class="fab-slot">
+                <button class="fab-add dock-glass" id="fabAdd" type="button" aria-label="添加推荐">
+                    <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+                </button>
+            </div>
             <!-- 菜单挂在 Dock 上而不是胶囊里：水平居中，小屏也不会顶出屏幕 -->
             <div class="group-menu" id="groupMenu" role="group" aria-label="分组列表" hidden></div>
         </div>
@@ -209,20 +238,28 @@
         <div class="header-top">
             <div>
                 <div class="drawer-title" id="drawerName">—</div>
-                <div class="drawer-code" id="drawerCode">—</div>
+                <div class="drawer-code-line">
+                    <span class="drawer-code" id="drawerCode">—</span>
+                    <span class="drawer-days">追踪 <span id="statDays">-</span> 天</span>
+                </div>
             </div>
-            <button class="btn-edit" id="drawerEdit" type="button" aria-label="编辑这只标的" aria-haspopup="dialog">
-                <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>
-            </button>
+            <div class="drawer-actions">
+                <button class="btn-fav" id="drawerFav" type="button" aria-pressed="false" aria-label="收藏这只标的">
+                    <svg class="icon" aria-hidden="true"><use href="#i-star"></use></svg>
+                </button>
+                <button class="btn-edit" id="drawerEdit" type="button" aria-label="编辑这只标的" aria-haspopup="dialog">
+                    <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>
+                </button>
+            </div>
         </div>
         <div class="core-stats">
             <div class="stat-item">
-                <span class="stat-label">追踪天数</span>
-                <span class="stat-val" id="statDays">-</span>
+                <span class="stat-label">收盘累计</span>
+                <span class="stat-val" id="statReturn">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label">累计收益率</span>
-                <span class="stat-val" id="statReturn">-</span>
+                <span class="stat-label">盘中最高累计</span>
+                <span class="stat-val stat-val--sm" id="statHigh">-</span>
             </div>
             <div class="stat-item">
                 <span class="stat-label">最大回撤</span>
@@ -280,12 +317,14 @@
 <!-- ============ 脚本：按依赖顺序加载（传统 script，file:// 可直接打开） ============ -->
 <script src="js/core/utils.js"></script>
 <script src="js/core/quote.js"></script>
+<script src="js/core/stats.js"></script>
 <script src="js/data/market.js"></script>
 <script src="js/data/store.js"></script>
 <script src="js/ui/sparkline.js"></script>
 <script src="js/ui/action-sheet.js"></script>
 <script src="js/ui/wheel-date.js"></script>
 <script src="js/views/feed.js"></script>
+<script src="js/views/stats.js"></script>
 <script src="js/views/sidebar.js"></script>
 <script src="js/features/groups.js"></script>
 <script src="js/features/calendar.js"></script>

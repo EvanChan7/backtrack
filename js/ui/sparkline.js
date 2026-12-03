@@ -93,7 +93,7 @@
                     + ' stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
             }
 
-            return (areaPath ? '<path d="' + areaPath + '" fill="' + color + '" fill-opacity=".12"/>' : '')
+            return (areaPath ? '<path d="' + areaPath + '" fill="' + color + '" fill-opacity=".09"/>' : '')
                 + (isLine
                     ? '<path d="' + linePath + '" fill="none" stroke="' + color + '" stroke-width="1.8"'
                         + ' stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'

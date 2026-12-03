@@ -52,6 +52,16 @@
 
     /* ---------------- 构建 HTML ---------------- */
     function buildHtml() {
+        if (store.isFavoritesGroup(store.activeGroupId())) {
+            var favCount = store.favoriteStocks().length;
+            return '<div class="nav-year">'
+                + '<div class="nav-date active nav-date--fav">'
+                + '<span>收藏</span>'
+                + '<span class="nav-date-week">' + favCount + ' 只</span>'
+                + '</div>'
+                + '</div>';
+        }
+
         var years = groupDates();
         var selected = store.state.selectedDate;
         var activeYear = selected ? selected.slice(0, 4) : '';
@@ -153,7 +163,10 @@
         if (!navEl) return;
 
         var dates = store.state.dates;
-        var signature = store.activeGroupId() + '|' + dates.length + '|' + (dates[0] || '') + '|' + (dates[dates.length - 1] || '');
+        var favorites = store.isFavoritesGroup(store.activeGroupId());
+        var signature = favorites
+            ? store.activeGroupId() + '|fav|' + store.favoriteStocks().length
+            : store.activeGroupId() + '|' + dates.length + '|' + (dates[0] || '') + '|' + (dates[dates.length - 1] || '');
 
         // 只有数据集变化才重建树，否则只更新高亮
         if (signature !== builtSignature) {
@@ -162,7 +175,9 @@
         }
 
         var count = util.el('sidebarCount');
-        if (count) count.textContent = dates.length + ' 个批次';
+        if (count) count.textContent = favorites ? (store.favoriteStocks().length + ' 只') : (dates.length + ' 个批次');
+        var title = util.el('sidebarTitle');
+        if (title) title.textContent = favorites ? '收藏' : '历史交易日';
 
         // 无论从哪条路径改的日期，都保证它在树里是展开可见的
         ensureAncestorsOpen();
@@ -181,6 +196,7 @@
             var dateBtn = event.target.closest('.nav-date');
             if (dateBtn) {
                 event.preventDefault();
+                if (!dateBtn.dataset.date) return;
                 if (dateBtn.dataset.date === store.state.selectedDate) return;
                 store.setSelectedDate(dateBtn.dataset.date);
                 BT.app.render();

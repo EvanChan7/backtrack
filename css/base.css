@@ -78,7 +78,7 @@ img, svg { display: block; }
     flex-direction: column;
     gap: 10px;
     /* 日期胶囊暂时隐藏，顶部不再为它留空；底部给 Dock 留出高度 */
-    padding: calc(max(10px, var(--safe-t)) + 8px) 8px calc(var(--dock-h) + var(--dock-bottom) + 22px + var(--safe-b));
+    padding: calc(max(10px, var(--safe-t)) + 8px) var(--page-gutter) calc(var(--dock-h) + var(--dock-bottom) + 22px + var(--safe-b));
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -98,6 +98,11 @@ img, svg { display: block; }
 .perf-val,
 .card-date,
 .card-count,
+.view-count,
+.view-title,
+.stat-num,
+.stat-detail-gain,
+.grp-n,
 .kpi-val,
 .pnl-avg,
 .pnl-split,
@@ -151,7 +156,8 @@ img, svg { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
+    /* 滑动指示器和「+」的位移是导航反馈，保留动效；其余动效照常降级 */
+    *:not(.tab-glider):not(.fab-add), *::before, *::after {
         scroll-behavior: auto !important;
         transition-duration: .01ms !important;
         transition-delay: 0s !important;

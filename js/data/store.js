@@ -6,10 +6,12 @@
      2) 受限环境（file:// / 隐私模式）退回 localStorage
      3) 都失败时明确提示本机存储不可用
 
-   分组模型（v4）：
+   分组模型（v5）：
      groups: [{ id, name }]        用户自建分组，至少保留一个
      db:     { groupId: { 日期: [标的] } }
+     favorites: [stockId]          收藏引用，不复制标的，详情和行情共用同一份
      当前分组之外的数据原样保留，切换分组只换「看哪一份」。
+     收藏组（g_favorites）是系统组：不能改名、不能删除、不能手动移动进去。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -17,6 +19,8 @@
     var util = BT.util;
 
     var DEFAULT_GROUP_NAME = '自选';
+    var FAVORITES_ID = 'g_favorites';
+    var FAVORITES_NAME = '收藏';
     var GROUP_NAME_MAX = 12;
     /* v3 及更早的两个固定组别：迁移时合并进默认分组 */
     var LEGACY_GROUPS = ['优选组', '落选组'];
@@ -24,9 +28,10 @@
     var IDB_NAME = 'model-backtest-center';
     var IDB_STORE = 'snapshots';
     var IDB_KEY = 'main';
-    /* v4：去掉写死的「优选组 / 落选组」，改为用户自建分组。
-       v3 快照会自动迁移进默认分组（数据不丢）；v2 及更早视为演示数据丢弃。 */
-    var VERSION = 4;
+    /* v5：在 v4 用户分组之上增加「收藏」系统组与 favorites 引用。
+       v4 快照首次打开会原样接管并回写 v5；v3 先迁进默认分组。 */
+    var VERSION = 5;
+    var MIGRATE_FROM_V4 = 4;
     var MIGRATE_FROM = 3;
     var LS_FULL = 'model-backtest-center-backup-v4';
     var LS_DELTA = 'model-backtest-center-delta-v4';
@@ -37,6 +42,7 @@
         groups: [],
         activeGroupId: '',
         db: {},              // { groupId: { date: [stock] } }
+        favorites: [],       // [stockId]，收藏组只存引用
         dates: [],           // 当前分组的日期索引（倒序）
         selectedDate: '',
         savedAt: null,
@@ -65,6 +71,17 @@
             if (typeof group.name !== 'string' || !group.name.trim()) return false;
             if (names.has(group.name)) return false;
             names.add(group.name);
+            return true;
+        });
+    }
+
+    /** 收藏引用只允许非空字符串，重复项在收进 state 时去重 */
+    function normalizeFavorites(list) {
+        if (!Array.isArray(list)) return [];
+        var seen = Object.create(null);
+        return list.filter(function (id) {
+            if (typeof id !== 'string' || !id.trim() || seen[id]) return false;
+            seen[id] = true;
             return true;
         });
     }
@@ -196,14 +213,19 @@
     function adoptSnapshot(snapshot) {
         if (!snapshot || typeof snapshot !== 'object') return false;
 
-        if (snapshot.version === VERSION) {
+        if (snapshot.version === VERSION || snapshot.version === MIGRATE_FROM_V4) {
             if (!validDatabase(snapshot.groups, snapshot.data)) { state.legacyCleared = true; return false; }
             state.groups = snapshot.groups;
             state.db = snapshot.data;
+            state.favorites = snapshot.version === VERSION
+                ? normalizeFavorites(snapshot.favorites)
+                : [];
             state.activeGroupId = groupById(snapshot.activeGroupId)
                 ? snapshot.activeGroupId
                 : snapshot.groups[0].id;
             state.savedAt = snapshot.updatedAt || null;
+            // v4 没有收藏字段：接管后回写一次 v5，避免每次启动重复迁移
+            if (snapshot.version === MIGRATE_FROM_V4) state.migrated = true;
             return true;
         }
 
@@ -284,7 +306,8 @@
             updatedAt: new Date().toISOString(),
             groups: state.groups,
             activeGroupId: state.activeGroupId,
-            data: state.db
+            data: state.db,
+            favorites: state.favorites
         };
 
         return writeSnapshot(snapshot).then(function () {
@@ -344,6 +367,52 @@
         return null;
     }
 
+    function isFavoritesGroup(groupId) {
+        return groupId === FAVORITES_ID;
+    }
+
+    function isSystemGroup(groupId) {
+        return groupId === FAVORITES_ID;
+    }
+
+    /** 全库按 id 建索引；收藏只存 id，展示时始终取回原标的 */
+    function stockIndex() {
+        var index = Object.create(null);
+        Object.keys(state.db).forEach(function (groupId) {
+            var groupDb = state.db[groupId] || {};
+            Object.keys(groupDb).forEach(function (date) {
+                var list = groupDb[date];
+                if (!Array.isArray(list)) return;
+                list.forEach(function (stock) {
+                    if (stock && stock.id) index[stock.id] = stock;
+                });
+            });
+        });
+        return index;
+    }
+
+    function favoriteStocks() {
+        if (!state.favorites.length) return [];
+        var index = stockIndex();
+        return state.favorites.map(function (id) { return index[id]; }).filter(Boolean);
+    }
+
+    function isFavorite(stockId) {
+        return state.favorites.indexOf(stockId) >= 0;
+    }
+
+    /** 收藏 / 取消收藏。返回 true 表示当前已收藏 */
+    function toggleFavorite(stockId) {
+        if (!stockId || !locateStock(stockId)) return false;
+        var index = state.favorites.indexOf(stockId);
+        if (index >= 0) {
+            state.favorites.splice(index, 1);
+            return false;
+        }
+        state.favorites.push(stockId);
+        return true;
+    }
+
     function activeGroup() {
         return groupById(state.activeGroupId) || state.groups[0] || null;
     }
@@ -353,6 +422,17 @@
         return (group && state.db[group.id]) || {};
     }
 
+    /** 当前分组里的全部标的；收藏组返回引用对应的原标的 */
+    function activeStocks() {
+        if (isFavoritesGroup(activeGroupId())) return favoriteStocks();
+        var groupDb = activeDb();
+        var list = [];
+        Object.keys(groupDb).forEach(function (date) {
+            if (Array.isArray(groupDb[date])) list = list.concat(groupDb[date]);
+        });
+        return list;
+    }
+
     function activeGroupId() {
         var group = activeGroup();
         return group ? group.id : '';
@@ -360,6 +440,7 @@
 
     /** 组内标的只数（跨全部日期） */
     function countStocks(groupId) {
+        if (isFavoritesGroup(groupId)) return favoriteStocks().length;
         var groupDb = state.db[groupId] || {};
         return Object.keys(groupDb).reduce(function (sum, date) {
             var list = groupDb[date];
@@ -384,6 +465,7 @@
         var clean = cleanGroupName(name);
         if (!clean) return null;
         if (state.groups.some(function (group) { return group.name === clean; })) return null;
+        if (clean === FAVORITES_NAME) return null;
 
         var group = {
             id: 'g_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
@@ -397,15 +479,16 @@
     function renameGroup(groupId, name) {
         var group = groupById(groupId);
         var clean = cleanGroupName(name);
-        if (!group || !clean) return false;
+        if (!group || !clean || isSystemGroup(groupId)) return false;
         if (state.groups.some(function (item) { return item.id !== groupId && item.name === clean; })) return false;
 
         group.name = clean;
         return true;
     }
 
-    /** 删除分组（组内记录一并删除）。至少要留一个分组 */
+    /** 删除分组（组内记录一并删除）。系统组与最后一个分组都不可删 */
     function removeGroup(groupId) {
+        if (isSystemGroup(groupId)) return false;
         if (state.groups.length <= 1) return false;
 
         var index = -1;
@@ -417,6 +500,8 @@
         state.groups.splice(index, 1);
         delete state.db[groupId];
         pendingRecords = pendingRecords.filter(function (item) { return item.groupId !== groupId; });
+        // 被删分组里的标的已不存在，收藏引用一起清掉
+        state.favorites = state.favorites.filter(function (id) { return !!locateStock(id); });
 
         if (activeGroupId() === groupId || !groupById(state.activeGroupId)) {
             state.activeGroupId = state.groups[0].id;
@@ -503,6 +588,8 @@
 
         state.db[found.groupId][found.date].splice(found.index, 1);
         dropDateIfEmpty(found.date, found.groupId);
+        // 收藏只是引用：原记录删除后必须同步摘掉，否则收藏列表会留下空指针
+        state.favorites = state.favorites.filter(function (id) { return id !== stockId; });
         // 增量记录里也要摘掉，否则 IndexedDB 写失败走 localStorage 降级时
         // 这条已删除的记录会在下次启动被重新合并回来
         pendingRecords = pendingRecords.filter(function (item) {
@@ -553,7 +640,7 @@
      */
     function moveStockToGroup(stockId, toGroupId) {
         var found = locateStock(stockId);
-        if (!found || !groupById(toGroupId)) return null;
+        if (!found || !groupById(toGroupId) || isFavoritesGroup(toGroupId)) return null;
         if (found.groupId === toGroupId) return { stock: found.stock, groupId: found.groupId, moved: false };
 
         var targetList = state.db[toGroupId] && state.db[toGroupId][found.date] || [];
@@ -582,6 +669,38 @@
     }
 
     /* ---------------- 初始化 ---------------- */
+    /** 旧数据里可能已经有用户自建的「收藏」分组，先给它让出一个不冲突的名字 */
+    function freeGroupName(base) {
+        var used = Object.create(null);
+        state.groups.forEach(function (group) { used[group.name] = true; });
+        if (!used[base]) return base;
+        for (var i = 2; i < 100; i++) {
+            var name = (base + ' ' + i).slice(0, GROUP_NAME_MAX);
+            if (!used[name]) return name;
+        }
+        return base;
+    }
+
+    function ensureFavoritesGroup() {
+        var group = groupById(FAVORITES_ID);
+        if (group) {
+            group.name = FAVORITES_NAME;
+            group.system = true;
+        } else {
+            state.groups.forEach(function (item) {
+                if (item.id !== FAVORITES_ID && item.name === FAVORITES_NAME) {
+                    item.name = freeGroupName('收藏 2');
+                }
+            });
+            var at = 0;
+            for (var i = 0; i < state.groups.length; i++) {
+                if (state.groups[i].id === 'g_default') { at = i + 1; break; }
+            }
+            state.groups.splice(at, 0, { id: FAVORITES_ID, name: FAVORITES_NAME, system: true });
+        }
+        if (!state.db[FAVORITES_ID]) state.db[FAVORITES_ID] = {};
+    }
+
     function ensureGroups() {
         if (!state.groups.length) {
             state.groups = [{ id: 'g_default', name: DEFAULT_GROUP_NAME }];
@@ -589,6 +708,12 @@
         state.groups.forEach(function (group) {
             if (!state.db[group.id]) state.db[group.id] = {};
         });
+        ensureFavoritesGroup();
+
+        // 指向已删除标的的收藏引用直接清掉，避免列表出现空卡片
+        var index = stockIndex();
+        state.favorites = state.favorites.filter(function (id) { return !!index[id]; });
+
         if (!groupById(state.activeGroupId)) state.activeGroupId = state.groups[0].id;
     }
 
@@ -621,6 +746,8 @@
 
     BT.store = {
         GROUP_NAME_MAX: GROUP_NAME_MAX,
+        FAVORITES_ID: FAVORITES_ID,
+        FAVORITES_NAME: FAVORITES_NAME,
         state: state,
         init: init,
         refreshDates: refreshDates,
@@ -633,7 +760,10 @@
         activeGroup: activeGroup,
         activeGroupId: activeGroupId,
         activeDb: activeDb,
+        activeStocks: activeStocks,
         setActiveGroup: setActiveGroup,
+        isFavoritesGroup: isFavoritesGroup,
+        isSystemGroup: isSystemGroup,
         addGroup: addGroup,
         renameGroup: renameGroup,
         removeGroup: removeGroup,
@@ -647,6 +777,10 @@
         locateStock: locateStock,
         removeStock: removeStock,
         moveStockToDate: moveStockToDate,
-        moveStockToGroup: moveStockToGroup
+        moveStockToGroup: moveStockToGroup,
+        /* 收藏：只存 stockId，展示时回读原标的 */
+        favoriteStocks: favoriteStocks,
+        isFavorite: isFavorite,
+        toggleFavorite: toggleFavorite
     };
 })(window.BT);

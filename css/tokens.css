@@ -4,21 +4,30 @@
    改主题、改密度、改圆角，只改这一个文件。
    ============================================================ */
 
-/* ---------------- 数字字体 ----------------
-   MiSans 数字子集（只有数字与 % ± . , - 等符号，中文字符自动回落到 --font-ui）。
-   声明为 100–900 全区间，是为了让浏览器「认为」该字重已覆盖，
-   从而不去做合成加粗（否则字形会被算法抹粗而发虚）。 */
+/* ---------------- 字体 ----------------
+   MiSans 拉丁子集：只有英文字母、数字与常用符号（约 290 字形 / 12KB），
+   中文自动回落到后面的 PingFang SC，所以中英混排不会出现「数字跳字体」。
+   三款字重都是静态字面：300 Light / 400 Normal / 500 Medium。
+   Medium 声明为 500–700，让 600/700 的标题直接命中真字面，
+   而不是由浏览器算法合成加粗（合成粗在窄笔画上会发虚）。 */
 @font-face {
-    font-family: "MiSansNum";
-    src: url("../assets/fonts/misans-num-regular.woff2") format("woff2");
-    font-weight: 100 900;
+    font-family: "MiSans";
+    src: url("../assets/fonts/misans-latin-light.woff2") format("woff2");
+    font-weight: 300;
     font-style: normal;
     font-display: swap;
 }
 @font-face {
-    font-family: "MiSansNumText";
-    src: url("../assets/fonts/misans-num-normal.woff2") format("woff2");
-    font-weight: 100 900;
+    font-family: "MiSans";
+    src: url("../assets/fonts/misans-latin-normal.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "MiSans";
+    src: url("../assets/fonts/misans-latin-medium.woff2") format("woff2");
+    font-weight: 500 700;
     font-style: normal;
     font-display: swap;
 }
@@ -46,11 +55,12 @@
     --separator: rgba(255, 255, 255, .075);
     --hairline: rgba(255, 255, 255, .06);
 
-    /* ---------- 玻璃质感（顶部悬浮胶囊 / FAB / 底部按钮） ----------
-       顶部胶囊以「卡片色」为基底（--glass-card），不描边、不投影；
-       透明度留在 .72，既能透出滚动内容，静态时又接近卡片本身的观感。 */
-    --glass-bg-strong: rgba(28, 28, 30, .78);
-    --glass-card: rgba(28, 28, 30, .72);
+    /* ---------- 玻璃质感 ----------
+       与 radar_split_mobile 的 .m-liquid-glass 完全同源：
+       无描边、无内高光、无投影，只靠半透明底色 + 26px 模糊 + 180% 饱和度。 */
+    --glass-bg: rgba(68, 68, 74, .52);
+    --glass-bg-strong: rgba(68, 68, 74, .68);
+    --glass-card: rgba(68, 68, 74, .52);
     --glass-blur: blur(26px) saturate(180%);
 
     /* ---------- 间距（4 的倍数） ---------- */
@@ -74,11 +84,13 @@
     --ctrl-pad: 4px;
     --dock-h: 52px;
     --dock-bottom: 10px;
+    /* 页面左右 gutter：卡片与底部 Dock 共用，保证「+」和卡片边缘对齐 */
+    --page-gutter: 8px;
 
     /* 列表右侧「今日 / 累计」两列的总宽。
        行内数值、组头汇总、桌面端三处共用这一个变量，
        否则组头的数字会和下面的行永远差几个像素（对齐的根因）。 */
-    --perf-col: 132px;
+    --perf-col: 140px;
 
     /* ---------- 顶部悬浮工具栏 --------------
        工具栏脱离文档流浮在内容之上（内容滚动时从下方穿过），
@@ -91,12 +103,24 @@
     --wheel-item-h: 40px;
     --wheel-rows: 5;
 
-    /* ---------- 字体 ---------- */
-    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
-    /* 大数字：独立展示、字号 ≥15px 的数值（日期分隔、KPI、价格） */
-    --font-num: "MiSansNum", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+    /* ---------- 字体 ----------
+       拉丁字符（字母 + 数字 + 符号）全部由 MiSans 承担，中文回落 PingFang SC。
+       这样「D3」「600519」「2026-11-26」这类中英数字混排不会再换字体。 */
+    --font-ui: "MiSans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    /* 大数字：封面级展示数字（日期、达标只数、核心收益），配 300 字重 */
+    --font-num: "MiSans", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
     /* 小数字：小字号或与中文混排的数值（收益、日历、侧栏日期） */
-    --font-num-sm: "MiSansNumText", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+    --font-num-sm: "MiSans", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+
+    /* ---------- 排版尺度 ----------
+       杂志感靠的是「大得很大、小得很小」：标题 28 / 展示数字 46–52 / 注释 10.5。
+       中间层级尽量少，避免所有文字都在 13–18px 之间互相打架。 */
+    --fs-eyebrow: 10.5px;
+    --fs-title: 28px;
+    --fs-count: 30px;
+    --fs-stat: 42px;
+    --tracking-eyebrow: .16em;
+    --tracking-display: -.035em;
 
     /* ---------- 安全区 ---------- */
     --safe-t: env(safe-area-inset-top, 0px);

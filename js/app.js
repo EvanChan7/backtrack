@@ -10,6 +10,7 @@
     var store = BT.store;
 
     var SCROLL_HINT = 600;   // 滚动超过这个距离就出现「回到最新」
+    var tab = 'feed';        // feed / stats
 
     function scroller() { return util.el('appContent'); }
 
@@ -26,6 +27,11 @@
         var box = scroller();
         if (!btn || !box) return;
 
+        if (tab !== 'feed' || store.activeGroupId() === store.FAVORITES_ID) {
+            btn.classList.remove('visible');
+            return;
+        }
+
         var isOldDate = store.state.dates.length > 0 && store.state.selectedDate !== store.state.dates[0];
         var scrolled = box.scrollTop > SCROLL_HINT;
         btn.classList.toggle('visible', isOldDate || scrolled);
@@ -38,28 +44,87 @@
     }
 
     /* ---------------- 主渲染 ---------------- */
+    /** 与 radar_split_mobile 的 syncGlider 同源：高亮块精确覆盖当前标签 */
+    function syncGlider() {
+        var glider = util.el('tabGlider');
+        var tabs = util.el('bottomTabs');
+        if (!glider || !tabs) return;
+        var activeBtn = tabs.querySelector('.tab.active');
+        if (!activeBtn) return;
+        var tr = tabs.getBoundingClientRect();
+        var br = activeBtn.getBoundingClientRect();
+        if (!br.width) return;
+        glider.style.width = br.width + 'px';
+        glider.style.transform = 'translateX(' + (br.left - tr.left) + 'px)';
+    }
+
+    function syncTabButtons() {
+        var statsBtn = util.el('statsTab');
+        var groupBtn = util.el('groupBtn');
+        var fab = util.el('fabAdd');
+
+        if (statsBtn) {
+            statsBtn.classList.toggle('active', tab === 'stats');
+            statsBtn.setAttribute('aria-selected', tab === 'stats' ? 'true' : 'false');
+        }
+        if (groupBtn) {
+            groupBtn.classList.toggle('active', tab === 'feed');
+            groupBtn.setAttribute('aria-selected', tab === 'feed' ? 'true' : 'false');
+        }
+        if (fab) fab.classList.toggle('is-hidden', tab !== 'feed');
+        syncGlider();
+    }
+
     function render(options) {
         options = options || {};
 
         BT.sidebar.render({ scrollActive: !!options.scrollActive });
         BT.groups.render();
         updateToolbar();
-        BT.feed.resetTo(store.state.selectedDate);
+        syncTabButtons();
+
+        if (tab === 'stats') {
+            BT.feed.teardown();
+            BT.stats.render();
+        } else {
+            BT.stats.teardown();
+            BT.feed.resetTo(store.state.selectedDate);
+        }
         updateBackToLatest();
 
         if (!options.keepScroll) scroller().scrollTop = 0;
+    }
+
+    /** 详情页收藏/取消收藏后刷新列表；其他分组只更新分组菜单里的只数 */
+    function refreshFavorites() {
+        if (store.activeGroupId() === store.FAVORITES_ID) {
+            render({ keepScroll: true });
+        } else if (BT.groups) {
+            BT.groups.render();
+        }
+    }
+
+    /** Dock 只负责切页：重复点当前标签不做任何事，和参考项目一致 */
+    function setTab(next) {
+        if (next !== 'feed' && next !== 'stats') return;
+        if (tab === next) return;
+        if (BT.groups && BT.groups.isOpen()) BT.groups.close();
+        tab = next;
+        render();
     }
 
     /* ---------------- 事件绑定（只在启动时执行一次） ---------------- */
     function bindGlobalEvents() {
         util.el('datePill').addEventListener('click', BT.calendar.open);
         util.el('backToLatest').addEventListener('click', goToLatest);
+        util.el('statsTab').addEventListener('click', function () { setTab('stats'); });
         scroller().addEventListener('scroll', updateBackToLatest, { passive: true });
 
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') return;
-            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
+            // 浮层按层级从高到低关闭：分组菜单 → 明细 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
             if (BT.groups.isOpen()) { BT.groups.close(); return; }
+            if (BT.stats.isOpen()) { BT.stats.close(); return; }
             if (BT.actionSheet.isOpen()) { BT.actionSheet.close(); return; }
             if (BT.dateWheel.isOpen()) { BT.dateWheel.close(); return; }
             BT.calendar.close();
@@ -67,9 +132,10 @@
             BT.addStock.close();
         });
 
-        // 断点切换时补建/重建侧边栏
+        // 断点切换时补建/重建侧边栏；任何宽度变化都重新对齐滑动指示器
         var lastDesktop = window.matchMedia('(min-width: 768px)').matches;
         window.addEventListener('resize', function () {
+            syncGlider();
             var nowDesktop = window.matchMedia('(min-width: 768px)').matches;
             if (nowDesktop === lastDesktop) return;
             lastDesktop = nowDesktop;
@@ -112,11 +178,13 @@
         BT.sidebar.bindEvents();
         BT.groups.bindEvents();
         BT.feed.bindEvents();
+        BT.stats.bindEvents();
         bindGlobalEvents();
         startAutoRefresh();
 
         store.init().then(function () {
             render();
+            requestAnimationFrame(syncGlider);
 
             if (store.state.legacyCleared) {
                 util.showToast('旧版演示数据已清除，现在只显示真实行情');
@@ -129,6 +197,9 @@
 
     BT.app = {
         render: render,
+        setTab: setTab,
+        activeTab: function () { return tab; },
+        refreshFavorites: refreshFavorites,
         goToLatest: goToLatest,
         updateBackToLatest: updateBackToLatest
     };
