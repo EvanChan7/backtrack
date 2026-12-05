@@ -987,6 +987,7 @@
     background: var(--color-up);
 }
 .stats-dot.is-down { background: var(--color-down); }
+.stats-dot.is-high { background: var(--lv-d5); }
 .stats-section-title {
     flex: none;
     color: var(--text-primary);
@@ -1198,6 +1199,9 @@
 /* 反向：亏损也是「跌」，用绿；0 只整格退成中性灰，不抢注意力 */
 .level-card.is-down .level-num { color: var(--color-down); }
 .level-card.is-down .level-bar-fill { background: var(--color-down); }
+/* 盘中维度（D2 最高涨幅）：橙色，与收盘的红、跌的绿区分开 */
+.level-card.is-high .level-num { color: var(--lv-d5); }
+.level-card.is-high .level-bar-fill { background: var(--lv-d5); }
 .level-card.is-zero .level-num { color: var(--text-tertiary); }
 .level-card.is-zero .level-rate { color: #5E5E63; }
 

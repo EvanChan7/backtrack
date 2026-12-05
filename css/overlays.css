@@ -228,6 +228,19 @@
     content: " · 已截止";
     color: #5E5E63;
 }
+/* 建仓价：所有「相对成本」的指标都以它为 100%，
+   摆在这儿是为了让人随时能核对「那个 % 是除以多少算出来的」 */
+.drawer-entry {
+    color: var(--text-tertiary);
+    font-family: var(--font-num-sm);
+    font-size: 10.5px;
+    line-height: 16px;
+}
+.drawer-entry::before {
+    content: "·";
+    margin-right: 8px;
+    color: #5E5E63;
+}
 /* 详情头部操作：收藏 + 编辑，同尺寸圆形按钮，无描边 */
 .drawer-actions {
     display: flex;
@@ -307,7 +320,10 @@
 }
 .timeline-day:last-child { padding-bottom: 0; }
 
-.timeline-day.day0 .tl-date { color: var(--text-primary); font-weight: 500; }
+/* 建仓日（D1）：所有「相对成本」的数字都以这天的最低价为基准，
+   所以它是这条时间轴的锚点 —— 日期加重、天数胶囊用蓝底标出。
+   D0 是加入观察的那天，还没建仓，日期不做强调。 */
+.timeline-day.is-entry .tl-date { color: var(--text-primary); font-weight: 500; }
 
 .tl-header {
     display: flex;
@@ -346,6 +362,11 @@
     white-space: nowrap;
 }
 .tl-day-idx.is-day0 {
+    background: rgba(120, 120, 128, .18);
+    color: #A8A8AE;
+}
+/* 建仓日：蓝底，和观察日（D0）区分开 */
+.tl-day-idx.is-entry {
     background: rgba(10, 132, 255, .16);
     color: #6CB4FF;
 }
@@ -1014,6 +1035,7 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 .stats-sheet-badge.lv-D5 { background: var(--lv-d5); }
 .stats-sheet-badge.lv-D10 { background: var(--lv-d10); }
 .stats-sheet-badge.lv-D15 { background: var(--lv-d15); }
+.stats-sheet-badge.lv-high { background: var(--lv-d5); }
 
 .stats-sheet-titles {
     display: flex;

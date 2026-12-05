@@ -47,7 +47,14 @@
         var code = util.escapeHTML(stock.code || '--');
         /* 「追踪 N 天」单独包一层：320 窄屏放不下时只收这一段，
            代码永远保留，不会出现「追踪 15…」这种半截文案 */
-        if (metrics.validCount) return code + '<span class="meta-days"> · 追踪 ' + metrics.daysTracked + ' 天</span>';
+        if (metrics.validCount) {
+            /* 还没走到建仓日（D1）就还没有成本价，没有持仓可言：
+               说清楚在等什么，别让一个孤零零的「-」像出了故障。 */
+            if (!quote.entryPrice(stock.track)) {
+                return code + '<span class="meta-days"> · 待建仓</span>';
+            }
+            return code + '<span class="meta-days"> · 追踪 ' + metrics.daysTracked + ' 天</span>';
+        }
         if (stock.syncState === 'loading') return code + ' · 同步行情中';
         if (stock.syncState === 'error') return code + ' · 行情暂未取到';
         return code + ' · 待同步';

@@ -305,7 +305,8 @@
                 <div class="drawer-title" id="drawerName">—</div>
                 <div class="drawer-code-line">
                     <span class="drawer-code" id="drawerCode">—</span>
-                    <span class="drawer-days">追踪 <span id="statDays">-</span> 天</span>
+                    <span class="drawer-days" id="statDaysWrap">追踪 - 天</span>
+                    <span class="drawer-entry" id="statEntry" hidden>建仓 <span id="statEntryPrice">—</span></span>
                 </div>
             </div>
             <div class="drawer-actions">
@@ -319,7 +320,7 @@
         </div>
         <div class="core-stats">
             <div class="stat-item">
-                <span class="stat-label">收盘累计</span>
+                <span class="stat-label" title="最新收盘价相对建仓价（D1 最低价）的涨跌幅">收盘累计</span>
                 <span class="stat-val" id="statReturn">-</span>
             </div>
             <div class="stat-item">
@@ -327,7 +328,7 @@
                 <span class="stat-val stat-val--sm" id="statHigh">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label" title="D1 起按时间顺序维护历史最高净值（最高价参与），逐点计算相对该峰值的回撤后取最深值">最大回撤</span>
+                <span class="stat-label" title="建仓（D1 最低价）起按时间顺序维护历史最高净值（最高价参与），逐点计算相对该峰值的回撤后取最深值">最大回撤</span>
                 <span class="stat-val stat-val--sm" id="statHighLow">-</span>
             </div>
         </div>

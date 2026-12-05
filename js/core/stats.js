@@ -1,11 +1,16 @@
 /* ============================================================
    core/stats.js — 达标统计（纯函数）
    ------------------------------------------------------------
-   两族口径，共用「以推荐日 D0 收盘价为基准」这一条规则：
-     正向（up）   : D3 > +5% / D5 > +10% / D10 > +15% / D15 > +20%
-     反向（down） : D3 < -5% / D5 < -10% / D10 < -15% / D15 < -20%
-   track 的下标就是 D0/D1/D2…，基准恒为 D0 收盘价。
-   数据不足（还没走到那天 / 那天没有有效收盘）时既不算达标也不进分母，
+   三个维度，全部围绕「建仓价」这一个基准：
+     收盘正向（up）   : D2 > +2% / D3 > +5% / D5 > +10% / D10 > +15% / D15 > +20%
+     收盘反向（down） : D2 < -2% / D3 < -5% / D10 < -15% / D15 < -20%
+     盘中最高（high） : D2 盘中最高价 ≥ +2%…+7%（六档，冲高浮盈峰值）
+   track 的下标就是 D0/D1/D2…：D0 是加入观察的那一天，
+   D1 才是真正的建仓日（买在当天最低价），所以基准价 = D1 的 low。
+   D 编号按「观察日起第几天」不变，只是分母换成了建仓价。
+   high 看的是当天最高价相对建仓价的涨幅（quote.highGainAt），
+   和收盘不是一回事：同一个 D2 收盘 -1% 但盘中冲到 +6%，仍算 high 达标。
+   数据不足（还没走到那天 / 那天没有有效价）时既不算达标也不进分母，
    绝不补 0 冒充「没达标」。
    ============================================================ */
 (function (BT) {
@@ -14,28 +19,56 @@
     var quote = BT.quote;
 
     var UP_LEVELS = [
-        { id: 'up:D2', key: 'D2', family: 'up', day: 2, threshold: 2, range: 'D0–D2', rule: '收盘 > +2%' },
-        { id: 'up:D3', key: 'D3', family: 'up', day: 3, threshold: 5, range: 'D0–D3', rule: '收盘 > +5%' },
-        { id: 'up:D5', key: 'D5', family: 'up', day: 5, threshold: 10, range: 'D0–D5', rule: '收盘 > +10%' },
-        { id: 'up:D10', key: 'D10', family: 'up', day: 10, threshold: 15, range: 'D0–D10', rule: '收盘 > +15%' },
-        { id: 'up:D15', key: 'D15', family: 'up', day: 15, threshold: 20, range: 'D0–D15', rule: '收盘 > +20%' }
+        { id: 'up:D2', key: 'D2', family: 'up', day: 2, threshold: 2, range: 'D1–D2', rule: '收盘 > +2%' },
+        { id: 'up:D3', key: 'D3', family: 'up', day: 3, threshold: 5, range: 'D1–D3', rule: '收盘 > +5%' },
+        { id: 'up:D5', key: 'D5', family: 'up', day: 5, threshold: 10, range: 'D1–D5', rule: '收盘 > +10%' },
+        { id: 'up:D10', key: 'D10', family: 'up', day: 10, threshold: 15, range: 'D1–D10', rule: '收盘 > +15%' },
+        { id: 'up:D15', key: 'D15', family: 'up', day: 15, threshold: 20, range: 'D1–D15', rule: '收盘 > +20%' }
     ];
 
     var DOWN_LEVELS = [
-        { id: 'down:D2', key: 'D2', family: 'down', day: 2, threshold: -2, range: 'D0–D2', rule: '收盘 < -2%' },
-        { id: 'down:D3', key: 'D3', family: 'down', day: 3, threshold: -5, range: 'D0–D3', rule: '收盘 < -5%' },
-        { id: 'down:D5', key: 'D5', family: 'down', day: 5, threshold: -10, range: 'D0–D5', rule: '收盘 < -10%' },
-        { id: 'down:D10', key: 'D10', family: 'down', day: 10, threshold: -15, range: 'D0–D10', rule: '收盘 < -15%' },
-        { id: 'down:D15', key: 'D15', family: 'down', day: 15, threshold: -20, range: 'D0–D15', rule: '收盘 < -20%' }
+        { id: 'down:D2', key: 'D2', family: 'down', day: 2, threshold: -2, range: 'D1–D2', rule: '收盘 < -2%' },
+        { id: 'down:D3', key: 'D3', family: 'down', day: 3, threshold: -5, range: 'D1–D3', rule: '收盘 < -5%' },
+        { id: 'down:D5', key: 'D5', family: 'down', day: 5, threshold: -10, range: 'D1–D5', rule: '收盘 < -10%' },
+        { id: 'down:D10', key: 'D10', family: 'down', day: 10, threshold: -15, range: 'D1–D10', rule: '收盘 < -15%' },
+        { id: 'down:D15', key: 'D15', family: 'down', day: 15, threshold: -20, range: 'D1–D15', rule: '收盘 < -20%' }
     ];
 
+    /* D2 盘中最高涨幅：≥ 2%…7% 六档。
+       门槛是「大于等于」（用户口径「D2最高涨幅≥2%」），与收盘维度的严格大于不同。 */
+    var HIGH_LEVELS = [2, 3, 4, 5, 6, 7].map(function (threshold) {
+        return {
+            id: 'high:D2h' + threshold,
+            key: 'D2',
+            family: 'high',
+            metric: 'high',
+            day: 2,
+            threshold: threshold,
+            gte: true,
+            range: 'D1–D2',
+            rule: '最高 ≥ +' + threshold + '%',
+            badge: '+' + threshold + '%'
+        };
+    });
+
     function levelsFor(family) {
-        return family === 'down' ? DOWN_LEVELS : UP_LEVELS;
+        if (family === 'down') return DOWN_LEVELS;
+        if (family === 'high') return HIGH_LEVELS;
+        return UP_LEVELS;
     }
 
-    /** 某只标的在第 day 天（D0 起算）相对 D0 收盘的真实累计涨幅 */
+    /** 按 id 取档位：卡片的 data-id 是唯一入口（同一维度里 key 会重复，不能用 key 找） */
+    function levelById(id) {
+        var all = UP_LEVELS.concat(DOWN_LEVELS, HIGH_LEVELS);
+        for (var i = 0; i < all.length; i++) {
+            if (all[i].id === id) return all[i];
+        }
+        return null;
+    }
+
+    /** 某只标的在第 day 天（D0 起算）相对建仓价的真实累计涨幅 */
     function gainAt(stock, day) {
-        var base = quote.basePrice(stock && stock.track);
+        var base = quote.entryPrice(stock && stock.track);
         if (!base) return null;
         var track = stock && Array.isArray(stock.track) ? stock.track : [];
         var record = track[day];
@@ -48,26 +81,42 @@
         return gainAt(stock, day) !== null;
     }
 
+    /**
+     * 这一档该看哪个数：
+     *   收盘维度（默认）→ 当天收盘相对建仓价的涨幅
+     *   盘中维度（high）→ 当天最高价相对建仓价的涨幅
+     */
+    function metricGain(stock, level) {
+        if (!level) return null;
+        if (level.metric === 'high') return quote.highGainAt(stock, level.day);
+        return gainAt(stock, level.day);
+    }
+
     function reached(level, gain) {
         if (gain === null) return false;
+        /* 盘中维度用「≥」（门槛含等号），收盘维度沿用严格大于/小于 */
+        if (level.gte) return gain >= level.threshold;
         return level.family === 'down' ? gain < level.threshold : gain > level.threshold;
     }
 
-    /** 一只标的当前满足的全部档位（默认只算正向） */
+    /** 一只标的当前满足的全部档位（默认只算收盘正向） */
     function levelsOf(stock, family) {
         var list = levelsFor(family);
         var result = [];
         for (var i = 0; i < list.length; i++) {
-            var gain = gainAt(stock, list[i].day);
+            var gain = metricGain(stock, list[i]);
             if (reached(list[i], gain)) {
                 result.push({
                     id: list[i].id,
                     key: list[i].key,
                     family: list[i].family,
+                    metric: list[i].metric,
                     day: list[i].day,
                     threshold: list[i].threshold,
+                    gte: list[i].gte,
                     range: list[i].range,
                     rule: list[i].rule,
+                    badge: list[i].badge,
                     gain: gain
                 });
             }
@@ -91,7 +140,7 @@
     }
 
     /**
-     * 单档统计：count 达标只数，sample 可统计样本（走到了这一天且有收盘价），
+     * 单档统计：count 达标只数，sample 可统计样本（该维度上取得到数的只数），
      * rate 命中率 = count / sample。样本为 0 时 rate 给 null，页面显示「—」。
      */
     function tallyOf(stocks, level) {
@@ -100,7 +149,7 @@
         var sample = 0;
 
         list.forEach(function (stock) {
-            var gain = gainAt(stock, level.day);
+            var gain = metricGain(stock, level);
             if (gain === null) return;
             sample++;
             if (reached(level, gain)) count++;
@@ -172,10 +221,13 @@
     BT.statsCore = {
         UP_LEVELS: UP_LEVELS,
         DOWN_LEVELS: DOWN_LEVELS,
+        HIGH_LEVELS: HIGH_LEVELS,
         get LEVELS() { return UP_LEVELS; },
         levelsFor: levelsFor,
+        levelById: levelById,
         gainAt: gainAt,
         hasDay: hasDay,
+        metricGain: metricGain,
         reached: reached,
         levelsOf: levelsOf,
         badgesOf: badgesOf,

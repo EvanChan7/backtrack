@@ -59,11 +59,11 @@
         return entries;
     }
 
-    /** 一只标的的逐日明细：四价是相对它自己前收的涨跌幅，括号里是相对成本 */
+    /** 一只标的的逐日明细：四价是相对它自己前收的涨跌幅，括号里是相对建仓价 */
     function dailyLine(entry) {
         var stock = entry.stock;
         var track = Array.isArray(stock.track) ? stock.track : [];
-        var base = quote.basePrice(track);
+        var base = quote.entryPrice(track);
         var segments = [];
 
         for (var i = 0; i < track.length; i++) {
@@ -75,8 +75,10 @@
             var cells = [record.open, record.high, record.low, record.price].map(function (value) {
                 return prev ? pct(quote.pctFrom(value, prev)).replace('%', '') : '—';
             });
+            /* D0 只是观察日，还没建仓，累计无意义 —— 不写数，写「—」 */
+            var cum = (i === 0 || !base) ? '—' : pct(quote.pctFrom(record.price, base));
             segments.push('D' + i + ' ' + (record.date || '—') + ' ' + cells.join(' ')
-                + ' (累计 ' + pct(quote.pctFrom(record.price, base)) + ')');
+                + ' (累计 ' + cum + ')');
         }
 
         return cell(stock.name || '未命名标的') + '|' + cell(stock.code || '--') + '|'
@@ -135,22 +137,24 @@
         blocks.push('## 怎么读这份数据（给分析方）');
         blocks.push('');
         blocks.push('1. **分组名就是选股指标名**。不同分组 = 不同指标打出的推荐池，可以直接横向比较哪个指标更有效。');
-        blocks.push('2. **D0 = 推荐日**，按推荐日收盘价买入；D1/D2… 是之后每个交易日。');
-        blocks.push('3. **收盘累计** = 最新收盘价 / D0 收盘价 - 1，代表真实的持有收益。');
+        blocks.push('2. **D0 = 加入观察的第一天**（还没有持仓）；**D1 = 建仓日**，按 **D1 的最低价** 买入；D2/D3… 是之后的每个交易日。');
+        blocks.push('3. **收盘累计** = 最新收盘价 / 建仓价（D1 最低价）- 1，代表真实的持有收益。'
+            + 'D0 没有持仓，它的累计是 `—`。');
         blocks.push('4. **最高累计（逐日相加）** = D1…D15 每天 `(当日最高价 / 当日前收 - 1) × 100%`（就是详情页四格里「最高」那个数），'
             + '把这些百分点**直接相加**，不复利、不折算。'
             + '它是「每天冲高那一截叠起来有多厚」的强度指标，不等于到手收益。');
-        blocks.push('5. **最大回撤** = D1 起按时间顺序维护历史最高净值（最高价也参与），逐点算相对峰值的回撤，取最深的那个；没跌破峰值记 0。');
-        blocks.push('6. **达标档位**（正向）：D3 收盘 > +5% / D5 > +10% / D10 > +15% / D15 > +20%；'
-            + '反向为对称的 -5% / -10% / -15% / -20%。括号里是当天实际涨幅。');
+        blocks.push('5. **最大回撤** = 建仓（D1 最低价）起按时间顺序维护历史最高净值（最高价也参与），逐点算相对峰值的回撤，取最深的那个；没跌破峰值记 0。');
+        blocks.push('6. **达标档位**（正向）：D2 收盘 > +2% / D3 > +5% / D5 > +10% / D10 > +15% / D15 > +20%；'
+            + '反向为对称的 -2% / -5% / -10% / -15% / -20%。另有 D2 盘中最高涨幅 ≥ +2%…+7% 六档。'
+            + '括号里是当天实际涨幅。');
         blocks.push('7. 逐日明细里四个数字是「开、高、低、收」相对**前一交易日收盘**的涨跌幅，'
-            + '括号里的「累计」是相对 D0 成本；空白或 `—` 表示当天没有取到行情。');
+            + '括号里的「累计」是相对**建仓价（D1 最低价）**；空白或 `—` 表示当天没有取到行情。');
         blocks.push('');
 
         blocks.push('## 分组横向对比');
         blocks.push('');
-        blocks.push('| 指标（分组） | 只数 | 平均累计 | 胜率 | 平均最高累计 | 平均最大回撤 | D3 达标 | D5 达标 | D10 达标 | D15 达标 |');
-        blocks.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+        blocks.push('| 指标（分组） | 只数 | 平均累计 | 胜率 | 平均最高累计 | 平均最大回撤 | D2 达标 | D3 达标 | D5 达标 | D10 达标 | D15 达标 |');
+        blocks.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
         payload.forEach(function (item) {
             var info = groupSummary(item.group, item.entries);
             var s = info.summary;
@@ -159,9 +163,9 @@
                 + ' | ' + (s.winRate === null ? '—' : Math.round(s.winRate) + '%')
                 + ' | ' + pct(s.avgHighCum)
                 + ' | ' + pct(s.avgDrawdown)
-                + ' | ' + info.hits[0] + ' | ' + info.hits[1] + ' | ' + info.hits[2] + ' | ' + info.hits[3] + ' |');
+                + ' | ' + info.hits.join(' | ') + ' |');
         });
-        if (!rows.length) rows.push('| 暂无分组数据 | — | — | — | — | — | — | — | — | — |');
+        if (!rows.length) rows.push('| 暂无分组数据 | — | — | — | — | — | — | — | — | — | — |');
         blocks = blocks.concat(rows);
         blocks.push('');
         blocks.push('> 「D3 达标」等列写作「达标只数 / 有效样本数」：样本只算已经走到该天数且有真实收盘价的标的，'
@@ -181,9 +185,9 @@
 
             var dates = Object.keys(store.state.db[item.group.id] || {}).sort();
             blocks.push('- 记录数：' + item.entries.length + ' 只');
-            blocks.push('- 推荐日跨度：' + (dates.length ? dates[0] + ' ~ ' + dates[dates.length - 1] : '—'));
+            blocks.push('- 观察日跨度：' + (dates.length ? dates[0] + ' ~ ' + dates[dates.length - 1] : '—'));
             blocks.push('');
-            blocks.push('| # | 名称 | 代码 | 推荐日 | 持有天数 | 收盘累计 | 最高累计 | 最大回撤 | 达标档位 |');
+            blocks.push('| # | 名称 | 代码 | 观察日 | 持有天数 | 收盘累计 | 最高累计 | 最大回撤 | 达标档位 |');
             blocks.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 
             item.entries.forEach(function (entry, index) {

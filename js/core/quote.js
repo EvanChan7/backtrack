@@ -43,9 +43,9 @@
 
     /**
      * 汇总一只标的的收益指标。
-     * - cumulative 以「首个有效价格」为基准
+     * - cumulative 以「建仓价（D1 最低价）」为基准
      * - today 只读最后一个槽位，绝不拿前一日涨跌幅冒充今日
-     * - daysTracked = 槽位数 - 1（推荐日算 D0）
+     * - daysTracked = 槽位数 - 1（观察日算 D0，同时也是持有的天数）
      * - ended 表示已经走到 D15 截止，today 那一格是 D15 当天而不是「今天」
      */
     function returnsOf(stock) {
@@ -64,10 +64,10 @@
             };
         }
 
-        var first = track[0];
         var latestValid = valid[valid.length - 1];
-        var cumulative = isValidPrice(first)
-            ? (Number(latestValid.price) / Number(first.price) - 1) * 100
+        var entry = entryPrice(track);
+        var cumulative = entry
+            ? (Number(latestValid.price) / entry - 1) * 100
             : null;
         var latestSlot = track[track.length - 1];
 
@@ -89,23 +89,52 @@
         return n > 0 ? 'text-up' : n < 0 ? 'text-down' : 'neutral';
     }
 
-    /* ---------------- 相对成本价的口径 ----------------
-       成本价 = 推荐日（D0）收盘价。下面三个指标全部以它为分母，
-       回答的是「从建仓那一刻起，这笔持仓赚过多少、亏过多少」。 */
+    /* ---------------- 建仓价口径 ----------------
+       D0 是「加入观察的第一天」，真正的建仓发生在 D1 的最低点：
+       观察日收盘 → 次日盘中砸到最低价时买入。所以成本价 = D1 的 low，
+       而不是 D0 的收盘价。
 
-    /** 成本价：首个有效收盘价 */
-    function basePrice(track) {
-        var list = Array.isArray(track) ? track : [];
-        for (var i = 0; i < list.length; i++) {
-            if (isValidPrice(list[i])) return Number(list[i].price);
-        }
-        return null;
+       下面所有「相对成本」的指标都以它为分母：
+       累计收益、达标档位、最大回撤、盘中最高涨幅。
+
+       D1 还没出现（只录了 D0）时还没有建仓价 → 返回 null，
+       相关指标一律显示「—」，绝不拿 D0 收盘价冒充。 */
+
+    /**
+     * 建仓价：D1（加入观察后的第一个交易日）的最低价。
+     * D1 的 low 缺失时退回当日收盘价；D1 还没出现时返回 null。
+     */
+    function entryPrice(track) {
+        var list = clampTrack(track);
+        var d1 = list[1];
+        if (!d1 || !isValidPrice(d1)) return null;
+        if (isNum(d1.low) && Number(d1.low) > 0) return Number(d1.low);
+        return Number(d1.price);
     }
 
-    /** 任意价格相对成本价的百分比 */
+    /** 任意价格相对建仓价的百分比 */
     function pctFrom(value, base) {
         if (!isNum(value) || !isNum(base) || Number(base) <= 0) return null;
         return (Number(value) / Number(base) - 1) * 100;
+    }
+
+    /**
+     * 某一天「盘中最高价」相对建仓价的涨幅。
+     *
+     *     最高涨幅 = (当日最高价 / 建仓价 - 1) × 100%
+     *
+     * 与 gainAt 的区别：gainAt 看的是收盘落点，这里看的是那天冲到过的最高点 ——
+     * 浮盈峰值，不是能拿到的收益。
+     *
+     * 没走到那一天、或那天没拿到最高价 → null（既不算达标也不进分母）。
+     */
+    function highGainAt(stock, day) {
+        var track = clampTrack(stock && stock.track);
+        var base = entryPrice(track);
+        if (!base) return null;
+        var record = track[day];
+        if (!record || !isNum(record.high) || Number(record.high) <= 0) return null;
+        return (Number(record.high) / base - 1) * 100;
     }
 
     /**
@@ -140,17 +169,18 @@
     }
 
     /**
-     * 最高累计台账：建仓之后（D1 起）每天记一笔「当天最高价相对前收的涨幅」。
+     * 最高累计台账：建仓之后每天记一笔「当天最高价相对前收的涨幅」。
      *
      *     当日最高% = (当日最高价 - 当日前收) / 当日前收 × 100%
      *
      * 就是详情页四格里「最高」那一格的百分比，一天一个，原样取出来。
      *
-     * 为什么从 D1 起：D0 的最高价发生在收盘建仓之前，那根上影线跟这笔持仓无关。
+     * 为什么从 D1 起：D0 只是加入观察的那一天，还没建仓，
+     * 那一天的行情跟这笔持仓无关。
      */
     function highCumLedger(track) {
-        var list = Array.isArray(track) ? track : [];
-        if (!basePrice(list)) return null;
+        var list = clampTrack(track);
+        if (!entryPrice(list)) return null;
 
         var ledger = [];
 
@@ -198,11 +228,11 @@
     }
 
     /**
-     * 最大回撤：按时间从早到晚（D1 → Dn）遍历，维护「历史最高净值」，
-     * 逐点计算相对该峰值的回撤，取最深的那一个。
+     * 最大回撤：建仓（D1 低点）之后按时间从早到晚遍历，
+     * 维护「历史最高净值」，逐点计算相对该峰值的回撤，取最深的那一个。
      *
      * 关键点（上一版的错就在这）：
-     *   1. 峰值必须由「最高价」参与 —— 只喂收盘价和最低价，D1 盘中冲到
+     *   1. 峰值必须由「最高价」参与 —— 只喂收盘价和最低价，D2 盘中冲到
      *      +3.96% 这一段永远进不了峰值，回撤会被系统性低估。
      *   2. 峰值只能来自「当前时刻之前」。绝不能拿全期最高点去减更早的谷底。
      *
@@ -210,27 +240,35 @@
      * 最高与最低的先后只有分时才知道，按「高在低前」处理是偏保守的读法
      * （会得到更大的回撤），与行情软件的日内极值口径一致。
      *
-     * 基准 = D0 收盘（建仓价）；全程没跌破峰值时返回 0，不回填正数。
+     * 基准 = 建仓价（D1 最低价）。D1 是建仓当天：买在当天最低，
+     * 当天不可能比建仓价更低，所以这天只用「最高/收盘」抬峰值，
+     * 不拿最低价去砸出一个假的回撤。
+     * 全程没跌破峰值时返回 0，不回填正数。
      */
     function maxDrawdown(track) {
-        var list = Array.isArray(track) ? track : [];
-        var base = basePrice(list);
+        var list = clampTrack(track);
+        var base = entryPrice(list);
         if (!base) return null;
 
-        var ORDER = ['open', 'high', 'low', 'price'];
-        var peak = null;
+        var peak = 1;      // 建仓价本身，净值就是 1
         var worst = 0;
 
         for (var i = 1; i < list.length; i++) {
             var record = list[i];
             if (!isValidPrice(record)) continue;
 
-            for (var k = 0; k < ORDER.length; k++) {
-                var value = record[ORDER[k]];
+            /* D1 建仓日：低点就是买点。
+               「最低」= 建仓价本身，净值就是 1，砸不出回撤；
+               「开盘」≥「最低」，对峰值与回撤都没有额外信息。
+               所以这天只留「最高 / 收盘」。 */
+            var order = (i === 1) ? ['high', 'price'] : ['open', 'high', 'low', 'price'];
+
+            for (var k = 0; k < order.length; k++) {
+                var value = record[order[k]];
                 if (!isNum(value) || Number(value) <= 0) continue;
 
                 var net = Number(value) / base;
-                if (peak === null || net > peak) peak = net;
+                if (net > peak) peak = net;
 
                 var dd = (net / peak - 1) * 100;
                 if (dd < worst) worst = dd;
@@ -286,8 +324,9 @@
             ended: base.ended,
             today: base.today,
             cumulative: base.cumulative,
-            highCum: base.validCount ? highCumSum(base.track) : null,
-            drawdown: base.validCount ? maxDrawdown(base.track) : null
+            /* 持仓还没开始（没走到 D1）时这两个都是 null，页面显示「—」 */
+            highCum: highCumSum(base.track),
+            drawdown: maxDrawdown(base.track)
         };
     }
 
@@ -299,8 +338,9 @@
         dailyChange: dailyChange,
         returnsOf: returnsOf,
         trendClass: trendClass,
-        basePrice: basePrice,
+        entryPrice: entryPrice,
         pctFrom: pctFrom,
+        highGainAt: highGainAt,
         sessionBase: sessionBase,
         lastPriceOf: lastPriceOf,
         highCumLedger: highCumLedger,

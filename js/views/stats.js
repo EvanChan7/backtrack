@@ -1,11 +1,13 @@
 /* ============================================================
    views/stats.js — 达标统计视图
    ------------------------------------------------------------
-   三块内容，全部围绕「推荐日 D0 收盘价」这一个基准：
-     1. 概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤
-     2. 极值：当前分组里最好与最差的那只
-     3. 正向达标（D3/D5/D10/D15 涨过 5/10/15/20%）与
-        反向达标（D3/D5/D10/D15 跌过 5/10/15/20%），一行两张卡片
+   三块内容，全部围绕「建仓价」这一个基准：
+       1. 概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤
+       2. 极值：当前分组里最好与最差的那只
+       3. 正向达标（D2/D3/D5/D10/D15 涨过 2/5/10/15/20%）、
+          反向达标（跌过同样的门槛）、D2 盘中最高涨幅六档，
+          一行两张卡片
+   建仓价 = D1 的最低价：D0 只是加入观察的那天，D1 才是真正的建仓日。
    计算全部来自 core/stats.js，口径与详情页共用 core/quote.js。
 
    档位卡可点：点开一档，从底部升起这一档的明细列表，
@@ -43,12 +45,12 @@
         return '<section class="stats-section">'
             + '<header class="stats-section-head">'
             + '<h3 class="stats-section-title">组合概览</h3>'
-            + '<span class="stats-section-desc">以建仓成本为基准</span>'
-            + '<span class="stats-section-count">' + summary.tracked + ' / ' + summary.total + ' 只有行情</span>'
+            + '<span class="stats-section-desc">以建仓价为基准</span>'
+            + '<span class="stats-section-count">' + summary.tracked + ' / ' + summary.total + ' 只已建仓</span>'
             + '</header>'
             + '<div class="stats-grid stats-grid--kpi">'
             + kpiHtml('平均累计', util.formatPercent(summary.avgCumulative),
-                '已同步行情的等权平均', quote.trendClass(summary.avgCumulative))
+                '已建仓标的的等权平均', quote.trendClass(summary.avgCumulative))
             + kpiHtml('胜率', rate,
                 summary.winners + ' 盈 · ' + summary.losers + ' 亏', 'neutral')
             + kpiHtml('平均最高累计', util.formatPercent(summary.avgHighCum),
@@ -90,8 +92,8 @@
         var dim = tally.count ? '' : ' is-zero';
 
         return '<button type="button" class="level-card is-' + level.family + dim + '"'
-            + ' data-family="' + util.escapeHTML(level.family) + '"'
-            + ' data-key="' + util.escapeHTML(level.key) + '"'
+            /* data-id 才是唯一入口：high 维度里六张卡的 key 都是 D2，用 key 找会张冠李戴 */
+            + ' data-id="' + util.escapeHTML(level.id) + '"'
             + (tally.count ? '' : ' disabled')
             + ' aria-label="' + util.escapeHTML(level.key + ' ' + level.rule + '，'
                 + tally.count + ' 只达标，样本 ' + tally.sample + ' 只，点击查看明细') + '">'
@@ -111,15 +113,22 @@
             + '</button>';
     }
 
-    function sectionHtml(family, stocks) {
+    /* 三组统计分区：收盘正向 / 收盘反向 / 盘中最高。
+       dot 决定小圆点的颜色：红=涨、绿=跌、橙=盘中冲高。 */
+    var SECTIONS = [
+        { family: 'up', title: '正向达标', desc: '收盘涨幅超过门槛', dot: '' },
+        { family: 'down', title: '反向达标', desc: '收盘跌幅超过门槛', dot: 'is-down' },
+        { family: 'high', title: 'D2 盘中最高', desc: '最高涨幅相对建仓价', dot: 'is-high' }
+    ];
+    function sectionHtml(section, stocks) {
+        var family = section.family;
         var levels = core.levelsFor(family);
-        var down = family === 'down';
 
         return '<section class="stats-section">'
             + '<header class="stats-section-head">'
-            + '<span class="stats-dot' + (down ? ' is-down' : '') + '" aria-hidden="true"></span>'
-            + '<h3 class="stats-section-title">' + (down ? '反向达标' : '正向达标') + '</h3>'
-            + '<span class="stats-section-desc">' + (down ? '收盘跌幅超过门槛' : '收盘涨幅超过门槛') + '</span>'
+            + '<span class="stats-dot' + (section.dot ? ' ' + section.dot : '') + '" aria-hidden="true"></span>'
+            + '<h3 class="stats-section-title">' + section.title + '</h3>'
+            + '<span class="stats-section-desc">' + section.desc + '</span>'
             + '</header>'
             + '<div class="stats-grid stats-grid--levels">'
             + levels.map(function (level) {
@@ -131,7 +140,8 @@
 
     function render() {
         /* 统计口径（不给用户看，记在这里备查）：
-           1. 全部以推荐日（D0）收盘价为基准；追踪到 D15 截止，之后不再收录行情。
+           1. 建仓价 = D1 的最低价（D0 只是加入观察的那天，D1 才建仓）；
+              追踪到 D15 截止，之后不再收录行情。
            2. 档位卡百分比 = 达标只数 ÷ 样本；样本（标在百分比下方）是已走到该天数
               且有真实收盘价的股票，还没走到那天的既不算达标也不进分母。
            3. 正向看涨过门槛，反向看跌过门槛；点档位卡看达标名单。
@@ -160,7 +170,7 @@
             container().innerHTML = '<div class="stats-view">' + head
                 + '<div class="empty-card fav-empty">'
                 + '<div class="empty-title">「' + util.escapeHTML(groupName) + '」还没有可以统计的标的</div>'
-                + '<div class="empty-desc">录入推荐并同步行情后，这里会按 D3 / D5 / D10 / D15 统计涨跌达标情况</div>'
+                + '<div class="empty-desc">录入标的并同步行情后，这里会按 D2 / D3 / D5 / D10 / D15 统计涨跌达标情况</div>'
                 + '</div>'
                 + '</div>';
             return;
@@ -169,8 +179,9 @@
         container().innerHTML = '<div class="stats-view">'
             + head
             + overviewHtml(core.summaryOf(stocks))
-            + sectionHtml('up', stocks)
-            + sectionHtml('down', stocks)
+            + SECTIONS.map(function (section) {
+                return sectionHtml(section, stocks);
+            }).join('')
             + '</div>';
     }
 
@@ -185,8 +196,7 @@
 
     function openLevel(button) {
         if (!button || button.disabled || !BT.levelSheet) return;
-        var level = core.levelsFor(button.dataset.family)
-            .filter(function (item) { return item.key === button.dataset.key; })[0];
+        var level = core.levelById(button.dataset.id);
         if (!level) return;
         BT.levelSheet.open(level, allStocks().map(function (item) { return item.stock; }));
     }

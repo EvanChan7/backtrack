@@ -89,7 +89,8 @@
         var sample = 0;
 
         list.forEach(function (stock) {
-            var gain = core.gainAt(stock, level.day);
+            /* 按档位自己的口径取数：收盘维度看收盘涨幅，盘中维度看当天最高涨幅 */
+            var gain = core.metricGain(stock, level);
             if (gain === null) return;
             sample++;
             if (core.reached(level, gain)) hits.push({ stock: stock, gain: gain });
@@ -101,9 +102,13 @@
             return level.family === 'down' ? a.gain - b.gain : b.gain - a.gain;
         });
 
-        badgeEl.className = 'stats-sheet-badge lv-' + level.key;
-        badgeEl.textContent = level.key;
-        titleEl.textContent = (level.family === 'down' ? '反向达标 · ' : '正向达标 · ') + level.key;
+        /* 盘中维度的六张卡 key 都是 D2，用门槛当徽标才不会重样 */
+        var isHigh = level.family === 'high';
+        badgeEl.className = 'stats-sheet-badge ' + (isHigh ? 'lv-high' : 'lv-' + level.key);
+        badgeEl.textContent = isHigh ? level.badge : level.key;
+        titleEl.textContent = (level.family === 'down' ? '反向达标 · '
+            : isHigh ? 'D2 盘中最高 · ' : '正向达标 · ')
+            + (isHigh ? level.badge : level.key);
         subEl.textContent = level.rule + ' · 达标 ' + hits.length + ' / 样本 ' + sample + ' 只'
             + (list.length > sample ? ' · 全组 ' + list.length : '');
 

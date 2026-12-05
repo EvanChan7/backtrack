@@ -23,7 +23,7 @@
        「日内基准（前收）」也搬去了那边（quote.sessionBase），
        四格的「最高%」与页头的「最高累计」用的是同一个分母。 */
     var pctFrom = quote.pctFrom;
-    var basePrice = quote.basePrice;
+    var entryPrice = quote.entryPrice;
 
     /* 股价格：这一天的实际收盘价（元），后面四格是它相对前收的百分比。
        颜色跟「收盘」格同一支笔：涨红跌绿，一套体系 */
@@ -46,7 +46,7 @@
     }
 
     function timelineHtml(track) {
-        var entry = basePrice(track);   // 成本价：累计收益的 100%
+        var entry = entryPrice(track);   // 建仓价（D1 最低价）：累计收益的 100%
 
         /* 每天的日内基准（前收）由 quote.sessionBase 统一给出：
            四格里的「最高」与页头「最高累计」用的是同一个分母，
@@ -57,22 +57,29 @@
             var record = track[j] || {};
             if (!quote.isValidPrice(record)) continue;
 
-            var gain = pctFrom(record.price, entry);
+            /* D0 只是加入观察的那天，还没建仓；D1 才是买点的所在日。
+               所以 D0 行不显示「收盘累计」（没有持仓，无从算起），
+               D1 行标成建仓日 —— 它的「最低」就是成本价。 */
+            var isWatch = (j === 0);
+            var isEntry = (j === 1);
+            var gain = isWatch ? null : pctFrom(record.price, entry);
             var base = quote.sessionBase(track, j);
             var dayIndex = 'D' + j;
 
-            html += '<div class="timeline-day' + (j === 0 ? ' day0' : '') + '">'
+            html += '<div class="timeline-day' + (isEntry ? ' is-entry' : '') + '">'
                 + '<div class="tl-header">'
                 + '<div class="tl-meta">'
                 + '<span class="tl-date">' + util.escapeHTML(record.date || '日期待补充') + '</span>'
-                + '<span class="tl-day-idx' + (j === 0 ? ' is-day0' : '') + '">' + dayIndex + '</span>'
+                + '<span class="tl-day-idx' + (isWatch ? ' is-day0' : '') + (isEntry ? ' is-entry' : '') + '">' + dayIndex + '</span>'
                 + '</div>'
                 /* 只留「累计」：当天的涨跌幅在下方四格的「收盘」里已经有了，
-                   重复一遍反而把 header 挤满。 */
+                   重复一遍反而把 header 挤满。
+                   D0 没建仓，累计无意义，这一格留空。 */
                 + '<div class="tl-price-group">'
                 + '<span class="tl-metric">'
-                + '<span class="tl-tag">收盘累计</span>'
-                + '<span class="tl-change ' + quote.trendClass(gain) + '">' + util.formatPercent(gain) + '</span>'
+                + '<span class="tl-tag">' + (isWatch ? '观察日' : isEntry ? '建仓日' : '收盘累计') + '</span>'
+                + '<span class="tl-change ' + quote.trendClass(gain) + '">'
+                + (isWatch ? '' : util.formatPercent(gain)) + '</span>'
                 + '</span>'
                 + '</div>'
                 + '</div>'
@@ -110,11 +117,30 @@
         util.el('drawerCode').textContent = stock.code || '--';
         syncFavoriteButton(stock.id);
 
-        var daysEl = util.el('statDays');
-        daysEl.textContent = metrics.validCount ? metrics.daysTracked : util.NO_DATA;
+        var daysWrap = util.el('statDaysWrap');
+        /* 还没走到建仓日（D1）就没有成本价，「追踪 0 天」会让人以为坏了，
+           直接说在等什么。 */
+        var entry = quote.entryPrice(metrics.track);
+        if (entry) {
+            daysWrap.textContent = '追踪 ' + (metrics.validCount ? metrics.daysTracked : util.NO_DATA) + ' 天';
+        } else {
+            /* 「追踪 … 天」这整句在没建仓时不成立，换成一句能读懂的话 */
+            daysWrap.textContent = '待建仓（D1 最低点买入）';
+        }
         /* 走完 D15 就在天数后面标「已截止」：时间轴到此为止不是缺数据，
            而是这只标的的追踪窗口本来就结束了 */
-        daysEl.parentNode.classList.toggle('is-ended', !!metrics.ended);
+        daysWrap.classList.toggle('is-ended', !!metrics.ended);
+
+        /* 建仓价：所有「相对成本」的指标都以它为 100%。
+           还没走到 D1 就没有建仓价，这一项直接不显示，
+           而不是拿 D0 的收盘价冒充一个假的成本。 */
+        var entryEl = util.el('statEntry');
+        if (entry) {
+            util.el('statEntryPrice').textContent = entry.toFixed(2);
+            entryEl.hidden = false;
+        } else {
+            entryEl.hidden = true;
+        }
 
         var returnEl = util.el('statReturn');
         returnEl.textContent = util.formatPercent(metrics.cumulative);
@@ -126,19 +152,18 @@
         highEl.textContent = util.formatPercent(highCum);
         highEl.className = 'stat-val stat-val--sm ' + quote.trendClass(highCum);
 
-        if (metrics.validCount) {
-            /* 最大回撤：按时间序维护历史峰值（最高价也参与），逐点算相对峰值的
-               回撤后取最深 —— 口径见 core/quote.js 的 maxDrawdown。
-               全程没跌破峰值时给 0.00%，不回填正数。 */
-            var drawdown = quote.maxDrawdown(metrics.track);
-
-            var drawdownEl = util.el('statHighLow');
+        /* 最大回撤：按时间序维护历史峰值（最高价也参与），逐点算相对峰值的
+           回撤后取最深 —— 口径见 core/quote.js 的 maxDrawdown。
+           全程没跌破峰值时给 0.00%，不回填正数。
+           还没走到 D1（没建仓）时不给 0%，直接说清楚在等什么。 */
+        var drawdown = quote.maxDrawdown(metrics.track);
+        var drawdownEl = util.el('statHighLow');
+        if (drawdown === null) {
+            drawdownEl.textContent = metrics.validCount ? '等待建仓日' : '等待行情';
+            drawdownEl.className = 'stat-val stat-val--sm';
+        } else {
             drawdownEl.textContent = util.formatPercent(drawdown);
             drawdownEl.className = 'stat-val stat-val--sm ' + quote.trendClass(drawdown);
-        } else {
-            var idleEl = util.el('statHighLow');
-            idleEl.textContent = '等待行情';
-            idleEl.className = 'stat-val stat-val--sm';
         }
 
         var content = util.el('timelineContent');
