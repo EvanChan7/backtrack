@@ -21,8 +21,8 @@
     var util = BT.util;
     var store = BT.store;
 
-    /* 备份是纯文本，几百条记录也就几百 KB；到这个量级基本是选错文件了 */
-    var MAX_BYTES = 8 * 1024 * 1024;
+    /* 2000 只标的 × D0…D15 的完整备份可能达到数 MB，留出足够导入空间 */
+    var MAX_BYTES = 32 * 1024 * 1024;
     var bound = false;
 
     function reasonText(reason) {
@@ -110,7 +110,7 @@
             return false;
         }
 
-        store.persist(false);
+        var savePromise = store.persist(false);
 
         if (BT.groups) BT.groups.close();
         if (BT.app) {
@@ -120,7 +120,6 @@
 
         var message;
         if (!result.records) {
-            /* 合并时一条都没进来，说明本地已经有了 —— 别说成「失败」 */
             message = result.skipped ? '备份里的记录本地都有了' : '没有可导入的记录';
         } else if (mode === 'replace') {
             message = '已恢复 ' + result.groups + ' 个分组、' + result.records + ' 条记录';
@@ -128,9 +127,18 @@
             message = '已合并 ' + result.records + ' 条记录'
                 + (result.skipped ? '，跳过 ' + result.skipped + ' 条重复' : '');
         }
-        util.showToast(message);
 
-        return true;
+        return Promise.resolve(savePromise).then(function (saved) {
+            if (!saved) {
+                util.showToast('数据已载入当前页面，但未能可靠写入本机；请立即导出 JSON 备份');
+                return false;
+            }
+            util.showToast(message);
+            return true;
+        }, function () {
+            util.showToast('数据已载入当前页面，但保存失败；请立即导出 JSON 备份');
+            return false;
+        });
     }
 
     /** 一个 input 只处理一次：change 与 input 可能都派发，兜底也可能再触发 */
@@ -143,15 +151,19 @@
 
     function bindEvents() {
         var menu = util.el('groupMenu');
-        if (!menu || bound) return;
+        var settings = util.el('settingsPage');
+        if ((!menu && !settings) || bound) return;
         bound = true;
 
-        /* 菜单整块重绘，input 会被换掉，所以代理在容器上（change 会冒泡） */
-        menu.addEventListener('change', function (event) {
-            if (event.target && event.target.id === 'grpImportFile') drain(event.target);
-        });
-        menu.addEventListener('input', function (event) {
-            if (event.target && event.target.id === 'grpImportFile') drain(event.target);
+        /* 导入 input 实际位于独立全屏 settingsPage，而不是 groupMenu。
+           两个容器都代理，兼容旧版菜单结构与当前设置页结构；重绘 input 不会丢监听。 */
+        [menu, settings].filter(Boolean).forEach(function (host) {
+            host.addEventListener('change', function (event) {
+                if (event.target && event.target.id === 'grpImportFile') drain(event.target);
+            });
+            host.addEventListener('input', function (event) {
+                if (event.target && event.target.id === 'grpImportFile') drain(event.target);
+            });
         });
 
         /* 从「文件」App 回来以后补一刀：有的 WebView 不派发 change，

@@ -85,6 +85,16 @@
         <path fill="currentColor" d="M853.333333 394.666667a32 32 0 0 1 4.352 63.701333L853.333333 458.666667H170.666667a32 32 0 0 1-4.352-63.701334L170.666667 394.666667h682.666666z"/>
     </symbol>
 
+    <!-- 录入弹窗专用：日历与相机统一为相同的线性笔画 -->
+    <symbol id="i-calendar-line" viewBox="0 0 24 24">
+        <rect x="3.5" y="5" width="17" height="15.5" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M8 3.5v4M16 3.5v4M3.8 9.5h16.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-camera-line" viewBox="0 0 24 24">
+        <path d="M4.2 7.5h3l1.35-2h6.9l1.35 2h3A1.9 1.9 0 0 1 21.7 9.4v9a1.9 1.9 0 0 1-1.9 1.9H4.2a1.9 1.9 0 0 1-1.9-1.9v-9a1.9 1.9 0 0 1 1.9-1.9Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="12" cy="13.8" r="3.15" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+
     <!-- 加号 -->
     <symbol id="i-plus" viewBox="0 0 24 24">
         <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/>
@@ -155,11 +165,9 @@
         <rect x="15.4" y="4" width="4.6" height="16.2" rx="2.3" fill="currentColor" opacity=".5"/>
     </symbol>
 
-    <!-- 截图识别（相机）：与 i-calendar 同一套 1024 面性描边风格，笔画等重 -->
+    <!-- 截图识别（相机）：用户指定图形，原 1024 面性风格；fill 交给 currentColor 跟随主题，笔画与 i-calendar 同为 ~32/1024 -->
     <symbol id="i-scan" viewBox="0 0 1024 1024">
-        <path fill="currentColor" fill-rule="evenodd" d="M192 288h640a96 96 0 0 1 96 96v352a96 96 0 0 1-96 96H192a96 96 0 0 1-96-96V384a96 96 0 0 1 96-96zm0 64a32 32 0 0 0-32 32v352a32 32 0 0 0 32 32h640a32 32 0 0 0 32-32V384a32 32 0 0 0-32-32H192z"/>
-        <path fill="currentColor" d="M392 224h240a32 32 0 0 1 32 32v32H360v-32a32 32 0 0 1 32-32z"/>
-        <path fill="currentColor" fill-rule="evenodd" d="M512 400a144 144 0 1 0 0 288 144 144 0 0 0 0-288zm0 64a80 80 0 1 1 0 160 80 80 0 0 1 0-160z"/>
+        <path fill="currentColor" d="M860.834909 959.860364H164.305455c-45.335273 0-84.363636-16.058182-116.014546-47.709091-31.650909-31.650909-47.709091-70.702545-47.709091-116.037818v-442.181819c0-45.335273 16.058182-84.386909 47.709091-116.037818 31.650909-31.650909 70.702545-47.709091 116.014546-47.709091h87.063272l17.850182-43.147636c9.797818-22.853818 25.669818-42.053818 47.290182-57.530182 23.947636-17.058909 47.592727-25.367273 72.331636-25.367273h252.043637c23.738182 0 49.408 9.006545 72.308363 25.344 21.713455 15.499636 37.538909 34.699636 47.150546 57.111273l16.546909 43.566546h83.944727c45.335273 0 84.363636 16.034909 116.037818 47.70909 31.650909 31.650909 47.709091 70.702545 47.709091 116.037819v442.181818c0 45.358545-16.058182 84.386909-47.709091 116.061091-31.674182 31.650909-70.702545 47.709091-116.037818 47.709091zM164.305455 265.634909c-25.274182 0-45.195636 8.145455-62.673455 25.623273-17.477818 17.454545-25.623273 37.376-25.623273 62.673454v442.181819c0 25.297455 8.145455 45.218909 25.623273 62.696727 17.454545 17.477818 37.376 25.6 62.673455 25.6h696.529454c25.274182 0 45.195636-8.122182 62.696727-25.6 17.454545-17.454545 25.6-37.376 25.6-62.696727v-442.181819c0-25.274182-8.145455-45.218909-25.623272-62.673454-17.477818-17.477818-37.399273-25.623273-62.673455-25.623273h-136.005818l-34.443636-90.786909c-3.537455-8.192-10.612364-16.500364-21.015273-23.924364-11.659636-8.331636-22.644364-11.310545-28.485818-11.310545h-252.043637c-8.843636 0-17.384727 3.397818-28.485818 11.333818-10.379636 7.400727-17.454545 15.732364-21.597091 25.413818l-36.933818 89.297455H164.305455z m348.25309 526.056727c-123.880727 0-224.674909-100.794182-224.674909-224.674909s100.794182-224.674909 224.674909-224.674909 224.674909 100.794182 224.67491 224.674909-100.770909 224.674909-224.67491 224.674909z m0-373.922909c-82.292364 0-149.224727 66.932364-149.224727 149.224728s66.932364 149.224727 149.224727 149.224727 149.224727-66.932364 149.224728-149.224727-66.932364-149.224727-149.224728-149.224728z"/>
     </symbol>
 
     <!-- 导出（分享给微信 / 存到本地） -->
@@ -285,6 +293,19 @@
     </main>
 </div>
 
+<!-- ============ 分组设置（独立全屏页面，iOS push 从右滑入） ============ -->
+<div class="settings-page" id="settingsPage" role="dialog" aria-modal="true" aria-label="分组设置" hidden>
+    <header class="sp-head">
+        <button class="sp-back" id="spBack" type="button" aria-label="返回">
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg>
+            <span>返回</span>
+        </button>
+        <span class="sp-title">分组设置</span>
+        <span class="sp-hint">长按拖动排序</span>
+    </header>
+    <div class="sp-body" id="spBody"></div>
+</div>
+
 <!-- ============ 日期选择器 ============ -->
 <div class="calendar-overlay" id="calendarOverlay"></div>
 <div class="calendar-panel" id="calendarPanel">
@@ -350,28 +371,29 @@
 </div>
 
 <!-- ============ 录入推荐 ============ -->
-<!-- 录入推荐：极简两格（日期选择 + 代码输入），无标题无按钮，回车即保存 -->
-<div class="modal" id="addModal">
-    <div class="modal-content modal-content--add">
-        <!-- 点击后弹出三列滚轮（年 / 月 / 日），真正的值存在隐藏域里 -->
-        <button class="add-field add-date" id="inputDateBtn" type="button" aria-haspopup="dialog" aria-label="选择推荐日期">
-            <span id="inputDateText">—</span>
-            <svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>
-        </button>
-        <input type="hidden" id="inputDate">
-
-        <div class="add-field add-stock">
-            <input type="text" id="inputStock" placeholder="代码 / 名称" autocomplete="off"
-                   autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-label="股票代码或名称">
-            <button class="add-scan" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
-                <svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg>
+<!-- 录入推荐：底部卡片（日期 / 代码两行），无标题无按钮，输入后确认保存 -->
+<div class="modal modal--add" id="addModal">
+    <div class="add-sheet" id="addSheet">
+        <div class="add-card">
+            <!-- 点击后弹出三列滚轮（年 / 月 / 日），真正的值存在隐藏域里 -->
+            <button class="add-cell add-cell--date" id="inputDateBtn" type="button" aria-haspopup="dialog" aria-label="选择推荐日期">
+                <span class="add-cell-val" id="inputDateText">—</span>
+                <span class="add-action-icon" aria-hidden="true"><svg class="icon"><use href="#i-calendar-line"></use></svg></span>
             </button>
-            <!-- 透明 file input 盖在识图按钮上：iOS 只认「用户直接点 input」的手势激活 -->
-            <input type="file" id="scanFile" class="scan-file" accept="image/*" aria-label="从截图批量识别">
+            <input type="hidden" id="inputDate">
+
+            <div class="add-cell add-cell--stock">
+                <input type="text" id="inputStock" placeholder="代码 / 名称" autocomplete="off"
+                       autocapitalize="none" autocorrect="off" spellcheck="false"
+                       enterkeyhint="done" aria-label="股票代码或名称">
+                <button class="add-scan" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
+                    <svg class="icon" aria-hidden="true"><use href="#i-camera-line"></use></svg>
+                </button>
+                <!-- 透明 file input 盖在识图按钮上：iOS 只认「用户直接点 input」的手势激活 -->
+                <input type="file" id="scanFile" class="scan-file" accept="image/*" aria-label="从截图批量识别">
+            </div>
         </div>
         <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
-
-        <p class="add-tip">回车保存</p>
         <!-- 提交状态载体：视觉上不需要按钮，回车与识别确认都走同一个 submit -->
         <button type="button" id="btnConfirmAdd" hidden></button>
     </div>

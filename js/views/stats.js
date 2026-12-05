@@ -192,8 +192,7 @@
             + '<p class="view-eyebrow">当前分组 · ' + util.escapeHTML(groupName) + '</p>'
             + '<div class="view-title-row">'
             + '<h2 class="view-title">达标统计</h2>'
-            + '<span class="view-count">' + stocks.length
-            + '<span class="view-count-unit">只</span></span>'
+            + '<span class="view-count">' + stocks.length + '</span>'
             + '</div>'
             + '</header>';
 

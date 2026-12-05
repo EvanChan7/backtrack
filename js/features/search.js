@@ -29,6 +29,9 @@
     var clearBtn = null;
     var bound = false;
     var open = false;
+    var SEARCH_PAGE_SIZE = 100;
+    var searchItems = [];
+    var searchRendered = 0;
 
     /* ---------------- 过滤 ---------------- */
     function matches(stock, q) {
@@ -79,7 +82,9 @@
             + ' aria-label="查看 ' + esc(stock.name || '') + ' 详情">'
             + '<span class="si-main">'
             + '<span class="si-name">' + esc(stock.name || '未命名标的') + '</span>'
-            + '<span class="si-sub">' + esc(stock.code || '') + '</span>'
+            + '<span class="si-sub">' + esc(stock.code || '')
+            + (stock.industry ? ' <i class="si-industry">' + esc(stock.industry) + '</i>' : '')
+            + '</span>'
             + '</span>'
             + '<span class="si-price">'
             + '<span class="si-price-val ' + quote.trendClass(m.today) + '">'
@@ -101,35 +106,65 @@
         return '<div class="search-section">'
             + '<div class="search-head">'
             + '<span class="sh-group">' + esc(name) + '</span>'
-            + '<span class="sh-meta">' + esc(section.date) + ' · ' + section.items.length + ' 只</span>'
+            + '<span class="sh-meta">' + esc(section.date) + ' · ' + (section.total || section.items.length) + ' 只</span>'
             + '</div>'
             + section.items.map(rowHtml).join('')
             + '</div>';
+    }
+
+    function renderSearchPage() {
+        var allSections = sectionsOf(searchItems);
+        var remaining = searchRendered;
+        var visibleSections = [];
+
+        allSections.forEach(function (section) {
+            if (remaining <= 0) return;
+            var count = Math.min(section.items.length, remaining);
+            visibleSections.push({
+                groupId: section.groupId,
+                date: section.date,
+                items: section.items.slice(0, count),
+                total: section.items.length
+            });
+            remaining -= count;
+        });
+
+        var scrollTop = listEl.scrollTop;
+        listEl.innerHTML = visibleSections.map(sectionHtml).join('');
+        if (searchRendered < searchItems.length) {
+            var label = '加载更多 · 已显示 ' + searchRendered + ' / ' + searchItems.length;
+            listEl.insertAdjacentHTML('beforeend', '<button class="list-more search-more" type="button" aria-label="'
+                + label + '">' + label + '</button>');
+        }
+        listEl.scrollTop = scrollTop;
     }
 
     function renderResults(query) {
         var q = String(query || '').trim().toLowerCase();
 
         if (!q) {
+            searchItems = [];
+            searchRendered = 0;
             countEl.textContent = '';
             listEl.innerHTML = '<p class="search-empty">输入名称或代码，检索全部分组</p>';
             return;
         }
 
-        var found = store.allStocks().filter(function (entry) {
+        searchItems = store.allStocks().filter(function (entry) {
             return matches(entry.stock, q);
         });
-        var sections = sectionsOf(found);
+        var sectionCount = sectionsOf(searchItems).length;
+        searchRendered = Math.min(SEARCH_PAGE_SIZE, searchItems.length);
 
-        countEl.textContent = found.length
-            ? '找到 ' + found.length + ' 条 · ' + sections.length + ' 个分组日期'
+        countEl.textContent = searchItems.length
+            ? '找到 ' + searchItems.length + ' 条 · ' + sectionCount + ' 个分组日期'
             : '';
 
-        if (!sections.length) {
+        if (!searchItems.length) {
             listEl.innerHTML = '<p class="search-empty">没有匹配的标的</p>';
             return;
         }
-        listEl.innerHTML = sections.map(sectionHtml).join('');
+        renderSearchPage();
     }
 
     /* ---------------- 开关 ---------------- */
@@ -197,6 +232,12 @@
 
         root.addEventListener('click', function (event) {
             if (event.target.closest('.search-cancel')) { setOpen(false); return; }
+            var more = event.target.closest('.search-more');
+            if (more) {
+                searchRendered = Math.min(searchRendered + SEARCH_PAGE_SIZE, searchItems.length);
+                renderSearchPage();
+                return;
+            }
             var item = event.target.closest('.search-item');
             if (item) {
                 setOpen(false);

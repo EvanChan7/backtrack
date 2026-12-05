@@ -47,13 +47,13 @@
         selectedDate: '',
         savedAt: null,
         backend: '尚未保存',
+        storage: { persisted: null, usage: null, quota: null },
         legacyCleared: false, // 是否丢弃过旧版演示数据（用于首次提示）
-        migrated: false       // 是否刚从 v3 迁移过来（需要回写一次 v4 快照）
+        migrated: false       // 是否刚从旧版迁移过来（需要回写当前快照）
     };
 
-    /** localStorage 里尚未合并进主库的增量记录 */
+    /** 兼容旧版本 localStorage 增量日志；新版本降级时统一写整库快照。 */
     var pendingRecords = [];
-    var backupPending = false;
 
     /* ---------------- 校验 ---------------- */
     function validStock(stock) {
@@ -173,25 +173,56 @@
     /* ---------------- IndexedDB ---------------- */
     function openIndexedDB() {
         return new Promise(function (resolve, reject) {
-            if (!('indexedDB' in window)) return reject(new Error('IndexedDB unavailable'));
-            var request = indexedDB.open(IDB_NAME, 1);
+            if (!window.indexedDB) return reject(new Error('IndexedDB unavailable'));
+            var request;
+            var settled = false;
+            try {
+                request = window.indexedDB.open(IDB_NAME, 1);
+            } catch (error) {
+                reject(error);
+                return;
+            }
             request.onupgradeneeded = function () {
                 var db = request.result;
                 if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
             };
-            request.onsuccess = function () { resolve(request.result); };
-            request.onerror = function () { reject(request.error || new Error('IndexedDB open failed')); };
-            request.onblocked = function () { reject(new Error('IndexedDB blocked')); };
+            request.onsuccess = function () {
+                var db = request.result;
+                db.onversionchange = function () { db.close(); };
+                if (settled) { db.close(); return; }
+                settled = true;
+                resolve(db);
+            };
+            request.onerror = function () {
+                if (settled) return;
+                settled = true;
+                reject(request.error || new Error('IndexedDB open failed'));
+            };
+            request.onblocked = function () {
+                if (settled) return;
+                settled = true;
+                reject(new Error('IndexedDB blocked by another open tab'));
+            };
         });
     }
 
     function readSnapshot() {
         return openIndexedDB().then(function (db) {
             return new Promise(function (resolve, reject) {
-                var tx = db.transaction(IDB_STORE, 'readonly');
-                var req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-                req.onsuccess = function () { var v = req.result; db.close(); resolve(v || null); };
-                req.onerror = function () { db.close(); reject(req.error); };
+                var tx;
+                var value = null;
+                try {
+                    tx = db.transaction(IDB_STORE, 'readonly');
+                    var req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+                    req.onsuccess = function () { value = req.result || null; };
+                    req.onerror = function () { /* 由事务错误统一收口 */ };
+                    tx.oncomplete = function () { db.close(); resolve(value); };
+                    tx.onerror = function () { db.close(); reject(tx.error || new Error('IndexedDB read failed')); };
+                    tx.onabort = function () { db.close(); reject(tx.error || new Error('IndexedDB read aborted')); };
+                } catch (error) {
+                    db.close();
+                    reject(error);
+                }
             });
         });
     }
@@ -199,11 +230,17 @@
     function writeSnapshot(snapshot) {
         return openIndexedDB().then(function (db) {
             return new Promise(function (resolve, reject) {
-                var tx = db.transaction(IDB_STORE, 'readwrite');
-                tx.objectStore(IDB_STORE).put(snapshot, IDB_KEY);
-                tx.oncomplete = function () { db.close(); resolve(); };
-                tx.onerror = function () { db.close(); reject(tx.error || new Error('IndexedDB write failed')); };
-                tx.onabort = function () { db.close(); reject(tx.error || new Error('IndexedDB write aborted')); };
+                var tx;
+                try {
+                    tx = db.transaction(IDB_STORE, 'readwrite');
+                    tx.objectStore(IDB_STORE).put(snapshot, IDB_KEY);
+                    tx.oncomplete = function () { db.close(); resolve(); };
+                    tx.onerror = function () { db.close(); reject(tx.error || new Error('IndexedDB write failed')); };
+                    tx.onabort = function () { db.close(); reject(tx.error || new Error('IndexedDB write aborted')); };
+                } catch (error) {
+                    db.close();
+                    reject(error);
+                }
             });
         });
     }
@@ -251,33 +288,84 @@
         }).catch(function () { return false; });
     }
 
-    function loadFromLocalStorage() {
-        try {
-            var fullRaw = localStorage.getItem(LS_FULL) || localStorage.getItem(LS_FULL_V3);
-            if (fullRaw) {
-                if (adoptSnapshot(JSON.parse(fullRaw))) state.backend = '本机备用存储';
-            }
+    /** 从 localStorage 读取旧版全量备份与增量日志。
+     *  即使 IndexedDB 可用也必须检查：旧代码在 IDB 写入失败时会把新记录写进
+     *  localStorage，下一次启动若只读 IDB，这些记录就会被静默漏掉。
+     */
+    function loadFromLocalStorage(indexedDbLoaded) {
+        var adoptedLocal = false;
 
-            var deltaRaw = localStorage.getItem(LS_DELTA) || localStorage.getItem(LS_DELTA_V3);
-            if (deltaRaw) {
-                var delta = JSON.parse(deltaRaw);
-                if (delta && Array.isArray(delta.records)) {
-                    pendingRecords = delta.records.map(function (item) {
-                        if (!item || !util.isValidISODate(item.date) || !validStock(item.stock)) return null;
-                        /* v3 增量记录里存的是组别名，迁移后统一落在默认分组 */
-                        var groupId = item.groupId
-                            || (LEGACY_GROUPS.indexOf(item.group) >= 0 ? 'g_default' : '');
-                        if (!groupId) return null;
-                        return { groupId: groupId, date: item.date, stock: item.stock };
-                    }).filter(Boolean);
-
-                    state.savedAt = delta.updatedAt || state.savedAt;
-                    if (pendingRecords.length) state.backend = '本机备用存储（新增记录）';
-                }
+        function readStored(key) {
+            try {
+                var raw = localStorage.getItem(key);
+                return raw ? JSON.parse(raw) : null;
+            } catch (error) {
+                return null;
             }
-        } catch (error) {
-            state.backend = '暂不可用';
         }
+
+        // 分别读取新旧整库备份，单个键损坏不能阻断另一个备份或增量日志恢复。
+        var fullCandidates = [LS_FULL, LS_FULL_V3].map(readStored).filter(function (snapshot) {
+            if (!snapshot || typeof snapshot !== 'object') return false;
+            if (snapshot.version === VERSION || snapshot.version === MIGRATE_FROM_V4) {
+                return validDatabase(snapshot.groups, snapshot.data);
+            }
+            return snapshot.version === MIGRATE_FROM && validLegacyDatabase(snapshot.data);
+        });
+
+        fullCandidates.sort(function (a, b) {
+            return (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0);
+        });
+
+        var localTime = 0;
+        var currentTime = Date.parse(state.savedAt || '') || 0;
+        if (fullCandidates.length) {
+            var localSnapshot = fullCandidates[0];
+            localTime = Date.parse(localSnapshot.updatedAt || '') || 0;
+            var shouldAdopt = !indexedDbLoaded || localTime > currentTime;
+            if (shouldAdopt && adoptSnapshot(localSnapshot)) {
+                state.backend = '本机备用存储';
+                state.legacyCleared = false;
+                adoptedLocal = true;
+            } else if (indexedDbLoaded && localTime <= currentTime) {
+                // 主库已确认更新时清掉旧副本，避免以后主库被清空后又恢复到旧版本。
+                try { localStorage.removeItem(LS_FULL); } catch (error) { /* 忽略 */ }
+                try { localStorage.removeItem(LS_FULL_V3); } catch (error) { /* 忽略 */ }
+            }
+        }
+
+        // 老版本把新增记录单独写入 delta。只合并比当前快照更新的日志，
+        // 避免把已删除记录从过期日志中复活。损坏的 delta 不应影响有效整库快照。
+        var deltaCandidates = [LS_DELTA, LS_DELTA_V3].map(readStored).filter(function (delta) {
+            return delta && Array.isArray(delta.records);
+        });
+        deltaCandidates.sort(function (a, b) {
+            return (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0);
+        });
+
+        if (deltaCandidates.length) {
+            var delta = deltaCandidates[0];
+            var deltaTime = Date.parse(delta.updatedAt || '') || 0;
+            var baseTime = Date.parse(state.savedAt || '') || 0;
+            if ((!indexedDbLoaded && !state.savedAt) || deltaTime > baseTime) {
+                pendingRecords = delta.records.map(function (item) {
+                    if (!item || !util.isValidISODate(item.date) || !validStock(item.stock)) return null;
+                    /* v3 增量记录里存的是组别名，迁移后统一落在默认分组 */
+                    var groupId = item.groupId
+                        || (LEGACY_GROUPS.indexOf(item.group) >= 0 ? 'g_default' : '');
+                    if (!groupId) return null;
+                    return { groupId: groupId, date: item.date, stock: item.stock };
+                }).filter(Boolean);
+                if (pendingRecords.length) state.backend = '本机备用存储（待合并）';
+            } else if (indexedDbLoaded && deltaTime <= baseTime) {
+                removeLegacyDeltas();
+            }
+        }
+
+        if (!indexedDbLoaded && !adoptedLocal && !pendingRecords.length) {
+            state.backend = '备用存储暂不可用';
+        }
+        return adoptedLocal;
     }
 
     /* ---------------- 写入 ----------------
@@ -296,8 +384,31 @@
     function persistSoon(delayMs) {
         clearTimeout(persistTimer);
         persistTimer = setTimeout(function () {
+            persistTimer = null;
             persist(false);
         }, delayMs || 900);
+    }
+
+    /** iOS 切后台可能很快冻结页面：把尚未触发的行情合并写入提前提交。 */
+    function flushPendingPersist() {
+        if (persistTimer === null) return;
+        clearTimeout(persistTimer);
+        persistTimer = null;
+        return persist(false);
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) flushPendingPersist();
+        });
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('pagehide', flushPendingPersist);
+    }
+
+    function removeLegacyDeltas() {
+        try { localStorage.removeItem(LS_DELTA); } catch (error) { /* 不影响主存储 */ }
+        try { localStorage.removeItem(LS_DELTA_V3); } catch (error) { /* 不影响主存储 */ }
     }
 
     function writeAll(showFeedback) {
@@ -314,33 +425,87 @@
             state.backend = '本机自动保存';
             state.savedAt = snapshot.updatedAt;
             pendingRecords = [];
-            backupPending = false;
+            removeLegacyDeltas();
+            // 若此前曾降级写过整库快照，主库重新写入成功后清除旧副本，
+            // 避免未来 IDB 被清空时把过期快照当成最新数据恢复，造成静默回滚。
+            try { localStorage.removeItem(LS_FULL); } catch (error) { /* 不影响主库 */ }
+            try { localStorage.removeItem(LS_FULL_V3); } catch (error) { /* 不影响主库 */ }
             if (showFeedback) util.showToast('已保存到本机');
             return true;
-        }).catch(function () {
-            // IndexedDB 不可用：退回 localStorage
+        }).catch(function (idbError) {
+            // IDB 不可用时只能降级保存完整快照。旧版 delta 只能表达新增，
+            // 无法可靠表示删除、移动、重命名、收藏及整组导入/覆盖等操作。
             try {
-                if (backupPending) {
-                    var serialized = JSON.stringify(snapshot);
-                    if (serialized.length > 4 * 1000 * 1000) throw new Error('备份数据超过浏览器备用存储容量');
-                    localStorage.setItem(LS_FULL, serialized);
-                    localStorage.removeItem(LS_DELTA);
-                    state.backend = '本机备用存储';
-                    backupPending = false;
-                } else {
-                    var delta = { version: VERSION, updatedAt: snapshot.updatedAt, records: pendingRecords };
-                    localStorage.setItem(LS_DELTA, JSON.stringify(delta));
-                    state.backend = '本机备用存储（新增记录）';
+                var serialized = JSON.stringify(snapshot);
+                // localStorage 容量通常远小于 IndexedDB；按 UTF-16 字符数保守限额，
+                // 超限就明确报错，不再提示「已保存」造成用户误判。
+                if (serialized.length > 1800000) {
+                    throw new Error('当前数据量超出本机备用存储容量，请恢复 IndexedDB 或导出备份');
                 }
+                localStorage.setItem(LS_FULL, serialized);
+                try { localStorage.removeItem(LS_FULL_V3); } catch (error) { /* 不影响新备份 */ }
+                removeLegacyDeltas();
+                state.backend = '本机备用存储';
                 state.savedAt = snapshot.updatedAt;
+                pendingRecords = [];
                 if (showFeedback) util.showToast('已保存到本机备用空间');
                 return true;
-            } catch (error) {
+            } catch (storageError) {
                 state.backend = '保存失败';
-                util.showToast('本机存储空间不足，本次修改未能保存');
+                state.saveError = storageError && storageError.message || (idbError && idbError.message) || '存储不可用';
+                util.showToast('本次修改未能可靠保存，请立即导出 JSON 备份');
                 return false;
             }
         });
+    }
+
+    /** 请求浏览器将当前站点标记为 persistent，并读取容量估算。
+     *  iOS Safari / 主屏幕网页 App 会按自身启发式决定是否授予；不能将其视为绝对保证。
+     */
+    function inspectStorage() {
+        var manager = window.navigator && window.navigator.storage;
+        if (!manager) return Promise.resolve(state.storage);
+
+        var persistedPromise = typeof manager.persisted === 'function'
+            ? Promise.resolve().then(function () { return manager.persisted(); })
+            : Promise.resolve(null);
+
+        return persistedPromise.then(function (persisted) {
+            state.storage.persisted = typeof persisted === 'boolean' ? persisted : null;
+            if (state.storage.persisted !== true && typeof manager.persist === 'function') {
+                return Promise.resolve().then(function () { return manager.persist(); }).then(function (granted) {
+                    state.storage.persisted = !!granted;
+                }, function () {
+                    state.storage.persisted = false;
+                });
+            }
+        }).then(function () {
+            if (typeof manager.estimate !== 'function') return;
+            return Promise.resolve().then(function () { return manager.estimate(); }).then(function (estimate) {
+                state.storage.usage = Number.isFinite(estimate && estimate.usage) ? estimate.usage : null;
+                state.storage.quota = Number.isFinite(estimate && estimate.quota) ? estimate.quota : null;
+            });
+        }).then(function () {
+            return state.storage;
+        }).catch(function () {
+            return state.storage;
+        });
+    }
+
+    function formatStorageBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 0) return '';
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function storageSummary() {
+        var parts = [];
+        if (state.storage.persisted === true) parts.push('系统已授予持久化保护');
+        else if (state.storage.persisted === false) parts.push('系统未授予持久化保护，空间紧张时仍可能回收');
+        else parts.push('浏览器未提供持久化状态');
+        if (state.storage.usage !== null) parts.push('已用 ' + formatStorageBytes(state.storage.usage));
+        if (state.storage.quota !== null) parts.push('上限约 ' + formatStorageBytes(state.storage.quota));
+        return parts.join(' · ');
     }
 
     /* ---------------- 索引与选中 ---------------- */
@@ -1028,7 +1193,6 @@
 
         /* 导入是整库级别的变动，增量记录表达不了「替换」。
            万一 IndexedDB 写不进去，让它走整份 localStorage 备份这条分支。 */
-        backupPending = true;
 
         return {
             ok: true,
@@ -1113,28 +1277,33 @@
     }
 
     function init() {
-        return loadFromIndexedDB().then(function (loaded) {
-            if (!loaded) loadFromLocalStorage();
-
+        return loadFromIndexedDB().then(function (indexedDbLoaded) {
+            // 无论 IDB 是否成功读取，都检查本地备份：恢复较新的整库快照，并兼容旧版 delta。
+            var adoptedLocal = loadFromLocalStorage(indexedDbLoaded);
             ensureGroups();
 
-            // 从 v3 起不再内置任何演示数据：空库就是空库，绝不伪造收益
-            if (state.legacyCleared || state.migrated) {
-                // 用迁移后的空库 / v4 快照覆盖旧格式，避免每次启动都重复迁移
-                writeAll(false);
-            }
-
-            // 合并 localStorage 里的增量记录
+            var mergedDelta = false;
             pendingRecords.forEach(function (item) {
                 if (!groupById(item.groupId)) return;
                 ensureBatch(item.date, item.groupId);
                 var list = state.db[item.groupId][item.date];
-                var exists = list.some(function (s) { return s.id === item.stock.id; });
-                if (!exists) list.unshift(item.stock);
+                var exists = list.some(function (stock) { return stock.id === item.stock.id; });
+                if (!exists) {
+                    list.unshift(item.stock);
+                    mergedDelta = true;
+                }
             });
 
-            if (clampTracks()) writeAll(false);
-
+            var needsWrite = !indexedDbLoaded || adoptedLocal || mergedDelta || state.legacyCleared || state.migrated;
+            if (clampTracks()) needsWrite = true;
+            if (needsWrite) {
+                return persist(false).then(function () {
+                    pendingRecords = [];
+                    return inspectStorage();
+                });
+            }
+            return inspectStorage();
+        }).then(function () {
             refreshDates();
             state.selectedDate = state.dates[0] || util.todayISO();
             return state;
@@ -1151,6 +1320,7 @@
         setSelectedDate: setSelectedDate,
         persist: persist,
         persistSoon: persistSoon,
+        storageSummary: storageSummary,
         /* 分组 */
         groups: groups,
         groupById: groupById,

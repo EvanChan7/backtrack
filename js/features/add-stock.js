@@ -12,9 +12,11 @@
     var store = BT.store;
 
     var modal = null;
+    var sheet = null;
     var bound = false;
     var submitting = false;
     var identifyToken = 0;
+    var kbdBound = false;
 
     /** 把 ISO 日期同时写进隐藏域和可见文案（提交逻辑仍只读 #inputDate.value） */
     function setDate(iso) {
@@ -32,19 +34,46 @@
         showHint('');
 
         modal.classList.add('active');
+        var dock = util.el('bottomDock');
+        if (dock) dock.classList.add('add-open');
 
-        // 桌面端直接聚焦输入框；移动端不自动拉起键盘，
-        // 否则键盘会和面板进场动画抢位置，观感很毛躁。
-        if (!window.matchMedia('(max-width: 767px)').matches) {
-            util.el('inputStock').focus();
-        }
+        /* 用户要求默认激活代码/名称输入框：一打开就能打字。
+           用 preventScroll 避免聚焦瞬间页面跳动（键盘随后由 visualViewport 接管）。 */
+        var input = util.el('inputStock');
+        try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+        syncKeyboard();
+    }
+
+    /**
+     * 键盘弹起时把卡片顶上去。
+     * iOS Safari / WKWebView 的键盘不压缩 visualViewport 的布局视口，
+     * 但会缩小它的 height 并给出 offsetTop；据此算出被键盘吃掉的高度，
+     * 写进 --kbd-shift 让 .add-sheet 整体上移，卡片始终贴着键盘上沿。
+     */
+    function syncKeyboard() {
+        if (!sheet || !window.visualViewport) return;
+        var vv = window.visualViewport;
+        var eaten = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        sheet.style.setProperty('--kbd-shift', eaten.toFixed(1) + 'px');
+    }
+
+    function bindKeyboard() {
+        if (kbdBound || !window.visualViewport) return;
+        kbdBound = true;
+        window.visualViewport.addEventListener('resize', syncKeyboard);
+        window.visualViewport.addEventListener('scroll', syncKeyboard);
     }
 
     function close() {
         BT.actionSheet.close();
         modal.classList.remove('active');
+        var dock = util.el('bottomDock');
+        if (dock) dock.classList.remove('add-open');
         util.el('inputStock').value = '';
         showHint('');
+        /* 键盘若还开着，先收起；位移归零，避免下次打开时卡片停在半空 */
+        if (sheet) sheet.style.setProperty('--kbd-shift', '0px');
+        try { util.el('inputStock').blur(); } catch (e) { /* 忽略 */ }
     }
 
     /** 打开三列滚轮选择日期 */
@@ -139,6 +168,8 @@
         bound = true;
 
         modal = util.el('addModal');
+        sheet = util.el('addSheet');
+        bindKeyboard();
 
         // 点击遮罩关闭
         modal.addEventListener('click', function (event) {

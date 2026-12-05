@@ -22,6 +22,9 @@
     var listEl = null;
     var hideTimer = null;
     var opened = false;
+    var PAGE_SIZE = 100;
+    var hitCache = [];
+    var visibleHitCount = 0;
 
     function ensureBuilt() {
         if (root) return;
@@ -53,6 +56,12 @@
         root.querySelector('.stats-sheet-close').addEventListener('click', close);
 
         listEl.addEventListener('click', function (event) {
+            var more = event.target.closest('.level-more');
+            if (more) {
+                visibleHitCount = Math.min(visibleHitCount + PAGE_SIZE, hitCache.length);
+                renderHits();
+                return;
+            }
             var row = event.target.closest('.stats-sheet-row');
             if (!row) return;
             var stockId = row.dataset.stock;
@@ -75,6 +84,21 @@
             + '<span class="ssr-gain ' + BT.quote.trendClass(gain) + '">' + util.formatPercent(gain) + '</span>'
             + '</button>';
     }
+
+    function renderHits() {
+        var visible = hitCache.slice(0, visibleHitCount);
+        listEl.innerHTML = visible.length
+            ? visible.map(function (item) { return rowHtml(item.stock, currentLevel, item.gain); }).join('')
+            : '<p class="stats-sheet-empty">这一档还没有达标的标的</p>';
+
+        if (visibleHitCount < hitCache.length) {
+            var label = '加载更多 · 已显示 ' + visibleHitCount + ' / ' + hitCache.length;
+            listEl.insertAdjacentHTML('beforeend', '<button class="list-more level-more" type="button" aria-label="'
+                + label + '">' + label + '</button>');
+        }
+    }
+
+    var currentLevel = null;
 
     /**
      * @param {Object} level   core/stats.js 里的档位对象（含 key / family / rule / day）
@@ -112,10 +136,10 @@
         subEl.textContent = level.rule + ' · 达标 ' + hits.length + ' / 样本 ' + sample + ' 只'
             + (list.length > sample ? ' · 全组 ' + list.length : '');
 
-        listEl.innerHTML = hits.length
-            ? hits.map(function (item) { return rowHtml(item.stock, level, item.gain); }).join('')
-            /* 0 只时卡本身不可点，这里只是兜底，防止外部直接调用出现空面板 */
-            : '<p class="stats-sheet-empty">这一档还没有达标的标的</p>';
+        hitCache = hits;
+        currentLevel = level;
+        visibleHitCount = Math.min(PAGE_SIZE, hitCache.length);
+        renderHits();
 
         clearTimeout(hideTimer);
         root.hidden = false;

@@ -17,10 +17,12 @@
     var btn = null;
     var nameEl = null;
     var menu = null;
+    var settingsPage = null; // 独立全屏设置页
+    var spBody = null;
 
-    var open = false;
+    var open = false;        // 分组弹层（选择 / 新建）
+    var settingsOpen = false;// 设置页（独立页面）
     var bound = false;       // 事件只绑一次
-    var view = 'list';       // 'list' | 'settings'
     var edit = null;         // 行内编辑中：{ kind: 'rename' | 'create', id }
     var confirmId = '';      // 删除确认中的分组 id
     var importState = null;  // 待确认的导入：{ fileName, info, payload }
@@ -159,7 +161,7 @@
         }
         return '<div class="grp-foot">'
             + '<button class="grp-foot-btn is-primary" type="button" data-act="new">'
-            + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>新建分组</span></button>'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>新建</span></button>'
             + '<button class="grp-foot-btn" type="button" data-act="settings">'
             + '<svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg><span>设置</span></button>'
             + '</div>';
@@ -167,18 +169,31 @@
 
     /* ---------------- 设置页：底部数据进出口 ---------------- */
     function settingsFootHtml() {
-        return '<div class="grp-data">'
+        var esc = util.escapeHTML;
+        var backend = store.state.backend || '尚未写入';
+        var summary = store.storageSummary ? store.storageSummary() : '数据保存在当前设备的浏览器中';
+        var dotClass = backend === '保存失败' ? ' is-error' : '';
+        return '<section class="sp-data-card" aria-label="本机数据与备份">'
+            + '<div class="sp-data-actions">'
             + '<label class="grp-data-btn" title="从备份文件恢复">'
             + '<svg class="icon" aria-hidden="true"><use href="#i-import"></use></svg>'
-            + '<span>导入</span>'
-            /* 不写 accept：iOS 的「文件」里按扩展名过滤时 .json 可能被置灰 */
+            + '<span>导入备份</span>'
             + '<input class="grp-file" type="file" id="grpImportFile" aria-label="导入备份文件">'
             + '</label>'
             + '<button class="grp-data-btn" type="button" data-act="export" title="导出备份或分析报告">'
             + '<svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>'
-            + '<span>导出</span>'
+            + '<span>导出数据</span>'
             + '</button>'
-            + '</div>';
+            + '</div>'
+            + '<div class="sp-storage-info">'
+            + '<span class="sp-storage-dot' + dotClass + '" aria-hidden="true"></span>'
+            + '<div class="sp-storage-copy">'
+            + '<div class="sp-storage-title">本机自动保存 <span>' + esc(backend) + '</span></div>'
+            + '<p>' + esc(summary) + '</p>'
+            + '</div>'
+            + '</div>'
+            + '<p class="sp-storage-note">数据保存在这枚主屏幕网页 App 的本机空间，不会自动同步到 Safari 标签页或其他设备。请始终从桌面图标进入；若 Safari 里已有记录，先导出 JSON，再在这里导入。建议定期备份；清除网站数据、删除网页 App 或更换域名 / http、https 后，都可能导致数据丢失。</p>'
+            + '</section>';
     }
 
     function settingsHeadHtml() {
@@ -190,33 +205,41 @@
             + '</div>';
     }
 
-    function build() {
-        var isSettings = view === 'settings';
-        var html = isSettings ? settingsHeadHtml() : '';
-        var pending = null;
+    /** 列表弹层：只做选择与新建入口 */
+    function buildMenu() {
+        var html = '';
+        groups().forEach(function (group) { html += pickRowHtml(group); });
+        html += listFootHtml();
+        menu.innerHTML = html;
+        focusPendingInput(menu);
+    }
 
+    /** 设置页：拖动排序 + 复制/改名/删除 + 导入导出，独立成页 */
+    function buildSettings() {
+        if (!spBody) return;
+        var html = '';
+        var pending = null;
         groups().forEach(function (group) {
             if (confirmId && group.id === confirmId) { pending = group; return; }
-            html += isSettings ? settingsRowHtml(group) : pickRowHtml(group);
+            html += settingsRowHtml(group);
         });
-
         html += pending ? confirmHtml(pending)
-            : (importState ? importHtml()
-                : (isSettings ? settingsFootHtml() : listFootHtml()));
-        menu.innerHTML = html;
-        menu.classList.toggle('is-settings', isSettings);
+            : (importState ? importHtml() : settingsFootHtml());
+        spBody.innerHTML = html;
+        focusPendingInput(spBody);
+    }
 
-        if (focusInput) {
-            focusInput = false;
-            var input = menu.querySelector('.grp-input');
-            if (input) {
-                input.focus();
-                if (edit && edit.kind === 'rename') input.select();
-            }
+    function focusPendingInput(host) {
+        if (!focusInput) return;
+        focusInput = false;
+        var input = host.querySelector('.grp-input');
+        if (input) {
+            input.focus();
+            if (edit && edit.kind === 'rename') input.select();
         }
     }
 
-    function rebuild() { build(); }
+    function rebuild() { buildMenu(); buildSettings(); }
 
     /* ---------------- 开关 ---------------- */
     function setOpen(on) {
@@ -231,7 +254,6 @@
         if (dock) dock.classList.toggle('menu-open', open);
 
         if (open) {
-            view = 'list';
             edit = null;
             confirmId = '';
             importState = null;
@@ -243,19 +265,46 @@
         }
     }
 
+    /** 设置页：关分组弹层 → push 进来；返回则 pop 出去 */
+    function setSettingsOpen(on) {
+        on = !!on;
+        if (on === settingsOpen) return;
+        settingsOpen = on;
+        if (!settingsPage) return;
+        settingsPage.hidden = !on;
+        /* 先解除 hidden 再在下一帧加 open，保证过渡动画能跑起来 */
+        if (on) {
+            rebuild();
+            requestAnimationFrame(function () { settingsPage.classList.add('open'); });
+        } else {
+            settingsPage.classList.remove('open');
+            edit = null;
+            confirmId = '';
+            importState = null;
+            cancelDrag();
+        }
+    }
+
+    /** 从弹层进入设置页：同一次手势里关弹层、开设置页 */
+    function enterSettings() {
+        setOpen(false);
+        confirmId = '';
+        setSettingsOpen(true);
+    }
+
     function close() {
         edit = null;
         confirmId = '';
         importState = null;
         setOpen(false);
+        setSettingsOpen(false);
     }
 
     /** 选完备份文件、校验通过后由 importer 调过来：把确认条放进设置页 */
     function previewImport(candidate) {
         importState = candidate;
         confirmId = '';
-        view = 'settings';
-        if (!open) setOpen(true);
+        if (!settingsOpen) setSettingsOpen(true);
         else rebuild();
     }
 
@@ -267,7 +316,8 @@
     /* ---------------- 编辑 ---------------- */
     function flushEdit() {
         if (!edit) return true;
-        var input = menu.querySelector('.grp-input');
+        var host = settingsOpen ? spBody : menu;
+        var input = host && host.querySelector('.grp-input');
         var value = input ? input.value : '';
         return edit.kind === 'rename' ? commitRename(value) : commitCreate(value);
     }
@@ -321,14 +371,14 @@
 
     /* ---------------- 长按拖动排序 ---------------- */
     function rowHeight() {
-        var row = menu.querySelector('.grp-row--settings');
-        return row ? row.offsetHeight + 2 : 50;
+        var row = spBody && spBody.querySelector('.grp-row--settings');
+        return row ? row.offsetHeight + 4 : 60;
     }
 
     /** 把拖动行移动到指针当前位置对应的索引，其余行用 transform 让位 */
     function paintDrag(clientY) {
         if (!drag || !drag.active) return;
-        var rows = menu.querySelectorAll('.grp-row--settings:not(.is-ph)');
+        var rows = spBody.querySelectorAll('.grp-row--settings:not(.is-ph)');
         var list = Array.prototype.slice.call(rows);
         var from = list.indexOf(drag.row);
         if (from < 0) return;
@@ -357,7 +407,7 @@
     }
 
     function clearDragStyles() {
-        var rows = menu ? menu.querySelectorAll('.grp-row--settings') : [];
+        var rows = spBody ? spBody.querySelectorAll('.grp-row--settings') : [];
         Array.prototype.forEach.call(rows, function (row) {
             row.style.transform = '';
             row.classList.remove('is-dragging');
@@ -371,7 +421,7 @@
     }
 
     function onPointerDown(event) {
-        if (view !== 'settings' || event.button > 0) return;
+        if (!settingsOpen || event.button > 0) return;
         var handle = event.target.closest('.grp-drag[data-act="drag"]');
         if (!handle) return;
         var row = handle.closest('.grp-row--settings');
@@ -438,8 +488,8 @@
             var act = actEl.dataset.act;
             var gid = rowEl ? rowEl.dataset.gid : '';
 
-            if (act === 'back') { view = 'list'; confirmId = ''; rebuild(); return; }
-            if (act === 'settings') { view = 'settings'; confirmId = ''; rebuild(); return; }
+            if (act === 'back') { setSettingsOpen(false); return; }
+            if (act === 'settings') { enterSettings(); return; }
             if (act === 'new') { edit = { kind: 'create', id: '' }; focusInput = true; rebuild(); return; }
             if (act === 'export') {
                 /* 系统分享面板必须在用户手势的同一个任务里触发 */
@@ -488,18 +538,16 @@
             return;
         }
 
-        if (view === 'list') {
-            var pick = event.target.closest('.grp-pick');
-            if (pick && rowEl && !confirmId && !importState) {
-                var target = rowEl.dataset.gid;
-                if (target !== store.activeGroupId()) {
-                    store.setActiveGroup(target);
-                    store.persist(false);
-                    if (BT.app) BT.app.render({ scrollActive: true });
-                }
-                setOpen(false);
-                btn.focus();
+        var pick = event.target.closest('.grp-pick');
+        if (pick && rowEl && !confirmId && !importState) {
+            var target = rowEl.dataset.gid;
+            if (target !== store.activeGroupId()) {
+                store.setActiveGroup(target);
+                store.persist(false);
+                if (BT.app) BT.app.render({ scrollActive: true });
             }
+            setOpen(false);
+            btn.focus();
         }
     }
 
@@ -518,6 +566,7 @@
     }
 
     function onDocPointerDown(event) {
+        if (settingsOpen) return; // 设置页是全屏页面，点空白不关闭
         if (!open) return;
         if (root.contains(event.target) || menu.contains(event.target)) return;
         flushEdit();
@@ -525,11 +574,18 @@
     }
 
     function onDocKey(event) {
-        if (!open || event.key !== 'Escape') return;
+        if (event.key !== 'Escape') return;
+        if (settingsOpen) {
+            if (edit) { cancelEdit(); return; }
+            if (confirmId) { confirmId = ''; rebuild(); return; }
+            if (importState) { importState = null; rebuild(); return; }
+            setSettingsOpen(false);
+            return;
+        }
+        if (!open) return;
         if (edit) { cancelEdit(); return; }
         if (confirmId) { confirmId = ''; rebuild(); return; }
         if (importState) { importState = null; rebuild(); return; }
-        if (view === 'settings') { view = 'list'; rebuild(); return; }
         setOpen(false);
         btn.focus();
     }
@@ -553,6 +609,8 @@
         btn = util.el('groupBtn');
         nameEl = util.el('groupBtnName');
         menu = util.el('groupMenu');
+        settingsPage = util.el('settingsPage');
+        spBody = util.el('spBody');
         if (!root || !btn || !menu) return;
 
         btn.addEventListener('click', function (event) {
@@ -567,7 +625,12 @@
 
         menu.addEventListener('click', onMenuClick);
         menu.addEventListener('keydown', onMenuKey);
-        menu.addEventListener('pointerdown', onPointerDown);
+        if (settingsPage) {
+            settingsPage.addEventListener('click', onMenuClick);
+            settingsPage.addEventListener('keydown', onMenuKey);
+            settingsPage.addEventListener('pointerdown', onPointerDown);
+            util.el('spBack').addEventListener('click', function () { setSettingsOpen(false); });
+        }
         document.addEventListener('pointermove', onPointerMove, { passive: false });
         document.addEventListener('pointerup', onPointerUp);
         document.addEventListener('pointercancel', onPointerUp);
@@ -581,6 +644,7 @@
         close: close,
         previewImport: previewImport,
         cancelImport: cancelImport,
-        isOpen: function () { return open; }
+        isOpen: function () { return open || settingsOpen; },
+        isSettingsOpen: function () { return settingsOpen; }
     };
 })(window.BT);

@@ -126,7 +126,8 @@
 
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') return;
-            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 达标明细 → 滚轮 → 日历 → 抽屉 → 录入
+            // 浮层按层级从高到低关闭：分组设置页 → 分组菜单 → 动作面板 → 达标明细 → 滚轮 → 日历 → 抽屉 → 录入
+            if (BT.groups.isSettingsOpen()) { BT.groups.close(); return; }
             if (BT.groups.isOpen()) { BT.groups.close(); return; }
             if (BT.actionSheet.isOpen()) { BT.actionSheet.close(); return; }
             if (BT.levelSheet.isOpen()) { BT.levelSheet.close(); return; }

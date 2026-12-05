@@ -19,6 +19,9 @@
     var statsCore = BT.statsCore;
 
     var PAGE_SIZE = 5;
+    // 单个日期 / 收藏列表只先生成一小批节点，避免 iPhone 一次承载数千行 DOM。
+    var STOCK_PAGE_SIZE = 50;
+    var favoriteItemsCache = [];
 
     var cursor = 0;          // 下一条待渲染的日期索引
     var startCursor = 0;     // 本页起始索引（删除后据此重算 cursor）
@@ -27,6 +30,8 @@
     var observer = null;
     var expandedDate = null; // 当前展开的日期（空串 = 全部收起）
     var syncing = Object.create(null);   // stockId -> true，避免重复排队
+    var syncQueue = [];
+    var syncQueueRunning = false;
     var favSortKey = 'cumulative';       // 收藏排序字段：cumulative / today
     var favSortDir = -1;                 // -1 降序，1 升序
 
@@ -45,19 +50,19 @@
        拿不到数据时只显示「—」和原因，绝不编造数字。 */
     function metaText(stock, metrics) {
         var code = util.escapeHTML(stock.code || '--');
-        /* 代码之后不再堆「追踪 N 天」：那句话和「Dn累计」标签重复，
-           留一行干净的代码，信息交给右侧的进度标签去说。 */
+        /* 代码后面跟行业名（有就显示，与详情页同一口径），一眼看清是什么票 */
+        var industry = stock.industry ? ' <span class="meta-industry">' + util.escapeHTML(stock.industry) + '</span>' : '';
         if (metrics.validCount) {
             /* 还没走到建仓日（D1）就还没有成本价，没有持仓可言：
                说清楚在等什么，别让一个孤零零的「-」像出了故障。 */
             if (!quote.entryPrice(stock.track)) {
-                return code + '<span class="meta-days"> · 待建仓</span>';
+                return code + industry + '<span class="meta-days"> · 待建仓</span>';
             }
-            return code;
+            return code + industry;
         }
-        if (stock.syncState === 'loading') return code + ' · 同步行情中';
-        if (stock.syncState === 'error') return code + ' · 行情暂未取到';
-        return code + ' · 待同步';
+        if (stock.syncState === 'loading') return code + industry + ' · 同步行情中';
+        if (stock.syncState === 'error') return code + industry + ' · 行情暂未取到';
+        return code + industry + ' · 待同步';
     }
 
     /** 「累计」标签的动态文案：走到第几天就写 D几累计（D0 尚未建仓时写「累计」） */
@@ -242,9 +247,14 @@
         expandedDate = null;
 
         var items = sortedFavorites();
-        var cards = items.map(function (stock) {
+        favoriteItemsCache = items.slice();
+        var firstBatch = items.slice(0, STOCK_PAGE_SIZE);
+        var cards = firstBatch.map(function (stock) {
             return rowHtml(stock, stock.recDate || '', 'fav-card');
         }).join('');
+        if (items.length > firstBatch.length) {
+            cards += moreRowsButton('favorites', firstBatch.length, items.length);
+        }
 
         scroller().innerHTML = '<div class="fav-view">'
             + favHeadHtml(items.length)
@@ -256,7 +266,69 @@
                     + '</div>')
             + '</div>';
 
-        syncStocks(items);
+        syncStocks(firstBatch);
+    }
+
+    function moreRowsButton(kind, shown, total, date) {
+        var label = '加载更多 · 已显示 ' + shown + ' / ' + total;
+        return '<button class="list-more ' + (kind === 'favorites' ? 'fav-more' : 'card-more') + '"'
+            + ' type="button" data-kind="' + kind + '"'
+            + (date ? ' data-date="' + util.escapeHTML(date) + '"' : '')
+            + ' aria-label="' + label + '">' + label + '</button>';
+    }
+
+    function appendMoreRows(button) {
+        if (!button) return;
+        var kind = button.dataset.kind;
+        if (kind === 'favorites') {
+            var favList = button.closest('.fav-list');
+            if (!favList) return;
+            var rendered = Object.create(null);
+            Array.prototype.forEach.call(favList.querySelectorAll('.stock-row'), function (row) {
+                rendered[row.dataset.stock] = true;
+            });
+            var remaining = favoriteItemsCache.filter(function (stock) { return !rendered[stock.id]; });
+            var next = remaining.slice(0, STOCK_PAGE_SIZE);
+            if (next.length) {
+                button.insertAdjacentHTML('beforebegin', next.map(function (stock) {
+                    return rowHtml(stock, stock.recDate || '', 'fav-card');
+                }).join(''));
+                syncStocks(next);
+            }
+            var shownFav = favList.querySelectorAll('.stock-row').length;
+            if (shownFav >= favoriteItemsCache.length) button.remove();
+            else {
+                var favLabel = '加载更多 · 已显示 ' + shownFav + ' / ' + favoriteItemsCache.length;
+                button.textContent = favLabel;
+                button.setAttribute('aria-label', favLabel);
+            }
+            return;
+        }
+
+        if (kind !== 'card') return;
+        var inner = button.closest('.card-body-inner');
+        var date = button.dataset.date;
+        if (!inner || !date) return;
+        var allStocks = store.stocksOf(date);
+        var existing = Object.create(null);
+        Array.prototype.forEach.call(inner.querySelectorAll('.stock-row'), function (row) {
+            existing[row.dataset.stock] = true;
+        });
+        var remainingStocks = allStocks.filter(function (stock) { return !existing[stock.id]; });
+        var nextStocks = remainingStocks.slice(0, STOCK_PAGE_SIZE);
+        if (nextStocks.length) {
+            button.insertAdjacentHTML('beforebegin', nextStocks.map(function (stock) {
+                return rowHtml(stock, date);
+            }).join(''));
+            syncStocks(nextStocks);
+        }
+        var shown = inner.querySelectorAll('.stock-row').length;
+        if (shown >= allStocks.length) button.remove();
+        else {
+            var cardLabel = '加载更多 · 已显示 ' + shown + ' / ' + allStocks.length;
+            button.textContent = cardLabel;
+            button.setAttribute('aria-label', cardLabel);
+        }
     }
 
     /* ---------------- 达标角标 ----------------
@@ -286,12 +358,17 @@
     function cardHtml(date, collector) {
         var stocks = store.stocksOf(date);
         if (!stocks.length) return '';       // 空批次不出现空卡片
-        if (collector) stocks.forEach(function (stock) { collector.push(stock); });
 
         var agg = cardAggregate(stocks);
         var badges = badgesHtml(stocks);
         var isOpen = date === expandedDate;
         var bodyId = 'cardBody-' + date;
+        var visibleStocks = stocks.slice(0, STOCK_PAGE_SIZE);
+        if (collector) visibleStocks.forEach(function (stock) { collector.push(stock); });
+        var rowsHtml = visibleStocks.map(function (stock) { return rowHtml(stock, date); }).join('');
+        if (stocks.length > visibleStocks.length) {
+            rowsHtml += moreRowsButton('card', visibleStocks.length, stocks.length, date);
+        }
 
         /* 卡头用 div 而不是 button：达标角标本身是按钮，
            套在 button 里会成为非法嵌套，点角标也会连带触发展开。 */
@@ -324,7 +401,7 @@
             + '</div>'
             + '<div class="card-body" id="' + bodyId + '">'
             + '<div class="card-body-inner">'
-            + stocks.map(function (stock) { return rowHtml(stock, date); }).join('')
+            + rowsHtml
             + '</div>'
             + '</div>'
             + '</section>'
@@ -339,17 +416,36 @@
         if (!BT.market || !stocks || !stocks.length) return;
 
         stocks.forEach(function (stock) {
-            if (!stock || !stock.code || stock.code === '--') return;
-            if (syncing[stock.id]) return;
-
+            if (!stock || !stock.code || stock.code === '--' || syncing[stock.id]) return;
             syncing[stock.id] = true;
-            BT.market.ensureSeries(stock).then(function () {
-                updateRow(stock);
-            }, function () {
-                updateRow(stock);
-            }).then(function () {
-                delete syncing[stock.id];
-            });
+            syncQueue.push(stock);
+        });
+        pumpSyncQueue();
+    }
+
+    /**
+     * 按行情层定义的 maxSync 分批同步。旧版在这里逐只调用 ensureSeries，
+     * 会把一个日期卡片内的所有未完成标的瞬间塞进全局请求队列；当单批达到
+     * 数百/数千只时，会形成很长的请求长龙。现在只向行情层提交 60 只一批，
+     * 批次结束后再继续，限制同时排队的任务数量。
+     */
+    function pumpSyncQueue() {
+        if (syncQueueRunning || !syncQueue.length || !BT.market) return;
+        syncQueueRunning = true;
+        var batchSize = BT.market.maxSync || 60;
+        var batch = syncQueue.splice(0, batchSize);
+
+        BT.market.syncMany(batch, {
+            limit: batchSize,
+            onProgress: function (stats, stock) { updateRow(stock); }
+        }).then(function () {
+            batch.forEach(function (stock) { delete syncing[stock.id]; });
+            syncQueueRunning = false;
+            if (syncQueue.length) setTimeout(pumpSyncQueue, 900);
+        }, function () {
+            batch.forEach(function (stock) { delete syncing[stock.id]; });
+            syncQueueRunning = false;
+            if (syncQueue.length) setTimeout(pumpSyncQueue, 1800);
         });
     }
 
@@ -357,11 +453,18 @@
     function refreshCardHead(card) {
         if (!card) return;
         var date = card.dataset.date;
-        var stocks = [];
-        Array.prototype.forEach.call(card.querySelectorAll('.stock-row'), function (row) {
-            var found = store.findStock(date, row.dataset.stock);
-            if (found) stocks.push(found);
-        });
+        var stocks = store.stocksOf(date);
+        var inner = card.querySelector('.card-body-inner');
+        var shown = inner ? inner.querySelectorAll('.stock-row').length : 0;
+        var moreButton = inner && inner.querySelector('.card-more');
+        if (moreButton) {
+            if (shown >= stocks.length) moreButton.remove();
+            else {
+                var moreLabel = '加载更多 · 已显示 ' + shown + ' / ' + stocks.length;
+                moreButton.textContent = moreLabel;
+                moreButton.setAttribute('aria-label', moreLabel);
+            }
+        }
 
         var perf = card.querySelector('.card-perf');
         if (!perf) return;
@@ -671,8 +774,8 @@
 
         collapseOut(item, function () {
             if (!card) { syncCursor(); return; }
-            var left = card.querySelectorAll('.swipe-item--row').length;
-            if (!left) {
+            // DOM 只渲染了前若干行；是否整组为空必须以存储层全量记录为准。
+            if (!store.stocksOf(date).length) {
                 if (expandedDate === date) expandedDate = '';
                 collapseOut(card.closest('.swipe-item--card'), function () {
                     syncCursor();
@@ -865,6 +968,12 @@
         }, true);
 
         container.addEventListener('click', function (event) {
+            var moreButton = event.target.closest('.list-more');
+            if (moreButton) {
+                appendMoreRows(moreButton);
+                return;
+            }
+
             var sortBtn = event.target.closest('.fav-sort-btn');
             if (sortBtn) {
                 var key = sortBtn.dataset.sort;
@@ -933,7 +1042,7 @@
                 found = located && located.stock;
             }
             /* 走完 D15 的标的不再刷新：它已经截止，重拉也只会拿到同样的 16 根 */
-            if (found && !quote.isFinished(found.track)) stocks.push(found);
+            if (found && !quote.isFinished(found.track) && !syncing[found.id]) stocks.push(found);
         });
         if (!stocks.length) return Promise.resolve();
 

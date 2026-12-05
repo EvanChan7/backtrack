@@ -844,6 +844,7 @@
     BT.market = {
         ensureSeries: ensureSeries,
         syncMany: syncMany,
+        maxSync: CFG.maxSync,
         resolve: resolve,
         search: search,
         findIndustry: findIndustry,

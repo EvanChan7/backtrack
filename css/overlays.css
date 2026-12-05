@@ -525,71 +525,87 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     line-height: 1.55;
 }
 
-/* ================= 录入弹窗（极简：两格 + 回车保存） ================= */
-.modal-content--add {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: min(90%, 360px);
-    padding: 24px 22px 20px;
+/* ================= 录入弹窗（底部卡片：两行 + 分隔线 + 快捷确认） =================
+   卡片贴底，键盘弹起时由 JS 写入 --kbd-shift 把整块顶上去；
+   两行合一卡、中间发丝线，字段无标签，图标与字同重。 */
+.modal--add {
+    align-items: flex-end;
+    padding: 0;
 }
-.add-field {
+.add-sheet {
+    width: calc(100vw - 8px);
+    max-width: 544px;
+    margin: 0 4px calc(8px + var(--safe-b));
+    /* --kbd-shift 由 visualViewport 监听写入：键盘顶起多少，卡片就上移多少 */
+    transform: translate3d(0, var(--kbd-shift, 0px), 0);
+    transition: transform .18s var(--ease-out);
+    will-change: transform;
+}
+.add-card {
+    overflow: hidden;
+    border-radius: 22px;
+    background: #2C2C2E;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .34);
+}
+.add-cell {
     display: flex;
     align-items: center;
-    width: 100%;
-    min-height: 52px;
-    padding: 0 6px 0 16px;
-    border-radius: 16px;
-    background: var(--bg-elevated);
-    font-size: 16px;
-    letter-spacing: -.01em;
-}
-.add-date {
     justify-content: space-between;
+    width: 100%;
+    height: 62px;
+    padding: 0 20px;
     color: var(--text-primary);
+    font-size: 20px;
+    letter-spacing: -.02em;
+    text-align: left;
+}
+/* 两行之间一道发丝线，外围不再有独立描边或第二层卡片 */
+.add-cell + .add-cell { border-top: 1px solid rgba(255, 255, 255, .09); }
+.add-cell .icon {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    color: var(--text-secondary);
+}
+.add-cell--date {
     font-family: var(--font-num-sm);
     transition: background var(--dur) var(--ease);
 }
-.add-date .icon { width: 20px; height: 20px; color: var(--text-secondary); }
-.add-date:hover { background: var(--bg-hover); }
-.add-date:active { background: var(--bg-hover); }
+.add-cell--date:hover { background: rgba(255, 255, 255, .04); }
+.add-cell--date:active { background: rgba(255, 255, 255, .08); }
+.add-cell--date .add-cell-val { line-height: 1; }
 
-.add-stock { position: relative; padding-right: 4px; }
-.add-stock input {
+.add-cell--stock { position: relative; padding-right: 10px; }
+.add-cell--stock input {
     flex: 1;
     min-width: 0;
-    height: 52px;
+    height: 100%;
     padding: 0;
     border: 0;
     outline: none;
     background: transparent;
     color: var(--text-primary);
-    font-size: 16px;
-    letter-spacing: -.01em;
+    font-size: 20px;
+    letter-spacing: -.02em;
 }
-.add-stock input::placeholder { color: var(--text-tertiary); }
+.add-cell--stock input::placeholder { color: var(--text-tertiary); }
 .add-scan {
     position: relative;
     display: grid;
     place-items: center;
     width: 44px;
     height: 44px;
+    margin-left: 4px;
     border-radius: 12px;
     color: var(--text-secondary);
     flex: none;
     transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-.add-scan .icon { width: 21px; height: 21px; }
+.add-scan .icon { width: 22px; height: 22px; }
 .add-scan:hover { background: rgba(255, 255, 255, .07); color: var(--text-primary); }
 .add-scan:active { background: rgba(255, 255, 255, .12); color: var(--text-primary); transform: scale(.94); }
 
-.modal-content--add .form-hint--inline { margin: 0; padding-left: 4px; }
-.add-tip {
-    margin-top: 2px;
-    color: var(--text-tertiary);
-    font-size: 11px;
-    text-align: center;
-}
+.add-sheet .form-hint--inline { margin: 8px 4px 0; padding: 0; }
 
 .btn-submit {
     width: 100%;
@@ -636,8 +652,9 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
    它必须是渲染状态、且面积足够被手指点到，所以做成 44×44、opacity 0。 */
 .scan-file {
     position: absolute;
-    top: 4px;
-    right: 6px;
+    /* 盖在 add-scan 上（按钮 44px，cell 56px，垂直居中） */
+    top: 9px;
+    right: 10px;
     width: 44px;
     height: 44px;
     opacity: 0;
@@ -1354,6 +1371,8 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* 行业名：与代码同一行、同色同重，斜体 i 仅做语义标记 */
+.si-industry { font-style: normal; font-family: var(--font-ui); }
 
 /* 股价列：与列表行同一套排版语言 —— 数字随当日涨跌着色（.text-up/.text-down
    由 base.css 全局给出，这里不写 color），下方一行小字说明这一列是什么 */
@@ -1441,3 +1460,63 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     color: var(--text-tertiary);
     font-size: 13px;
 }
+
+/* ================= 录入弹窗 V2：降低字号，两个尾部图标统一规格 ================= */
+.add-sheet {
+    width: calc(100vw - 8px);
+    margin-left: 4px;
+    margin-right: 4px;
+}
+.add-card {
+    border-radius: 20px;
+}
+.add-cell {
+    height: 56px;
+    padding: 0 16px;
+    font-size: 17px;
+    letter-spacing: -.015em;
+}
+.add-cell--date {
+    font-size: 16px;
+}
+.add-cell--stock {
+    padding-right: 8px;
+}
+.add-cell--stock input {
+    font-size: 17px;
+    letter-spacing: -.015em;
+}
+.add-action-icon,
+.add-scan {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    color: var(--text-secondary);
+}
+.add-action-icon .icon,
+.add-scan .icon {
+    display: block;
+    width: 19px;
+    height: 19px;
+}
+.add-scan {
+    margin-left: 4px;
+    padding: 0;
+}
+.add-cell--date:active .add-action-icon {
+    background: rgba(255, 255, 255, .06);
+}
+.add-scan:hover,
+.add-scan:active {
+    background: rgba(255, 255, 255, .07);
+    color: var(--text-primary);
+}
+.add-scan:active {
+    transform: scale(.96);
+}
+
+/* 输入卡片缩至 56px 后，透明文件控件同步居中，避免 iOS 点按热区偏下 */
+.add-sheet .scan-file { top: 6px; }
