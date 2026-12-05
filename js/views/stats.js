@@ -1,14 +1,19 @@
 /* ============================================================
    views/stats.js — 达标统计视图
    ------------------------------------------------------------
-   三块内容，全部围绕「建仓价」这一个基准：
+   三块内容，全部围绕「建仓价（D1 收盘价）」这一个基准：
        1. 概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤
        2. 极值：当前分组里最好与最差的那只
        3. 正向达标（D2/D3/D5/D10/D15 涨过 2/5/10/15/20%）、
-          反向达标（跌过同样的门槛）、D2 盘中最高涨幅六档，
-          一行两张卡片
-   建仓价 = D1 的最低价：D0 只是加入观察的那天，D1 才是真正的建仓日。
-   计算全部来自 core/stats.js，口径与详情页共用 core/quote.js。
+          反向达标（跌过同样的门槛）、D2 盘中最高涨幅六档
+
+   统计页与底部「分组」按钮解耦：它自己维护 viewGroupId，
+   在页面上左右滑动即可切换分组查看数据，不改全局 activeGroupId。
+
+   切页用真正的横向轨道：所有分组页一次性并排渲染在 .stats-track 里，
+   跟手时轨道整体位移 —— 右边一定有相邻页的卡片真实滑入，
+   而不是「淡出→换数据→淡入」那种中间空白的假翻页。
+   分页指示器挂在轨道外的 .stats-shell 上，与眉题同一行，切页时不跟着走。
 
    档位卡可点：点开一档，从底部升起这一档的明细列表，
    看清「到底是谁达标了」，行内点进详情抽屉。
@@ -21,13 +26,62 @@
     var store = BT.store;
     var core = BT.statsCore;
 
-    function container() { return util.el('appContent'); }
+    var container = function () { return util.el('appContent'); };
 
-    /** 当前分组的全部标的（收藏组走引用，统一用 activeStocks 取） */
-    function allStocks() {
-        return store.activeStocks().map(function (stock) {
-            return { stock: stock, date: stock.recDate || '' };
-        });
+    var viewGroupId = '';      // 统计页当前查看的分组（独立于 activeGroupId）
+    var trackEl = null;        // 横向轨道（承载位移）
+    var pagerEl = null;        // 分页指示器（轨道外，固定不动）
+    var bound = false;
+
+    /* ---------------- 数据源 ---------------- */
+    function visibleGroups() { return store.groups(); }
+
+    function groupList() {
+        var list = visibleGroups();
+        return list.length ? list : [{ id: '', name: '当前分组' }];
+    }
+
+    function indexOfGroup(gid) {
+        var list = groupList();
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].id === gid) return i;
+        }
+        return 0;
+    }
+
+    function groupById(gid) {
+        var list = groupList();
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].id === gid) return list[i];
+        }
+        return list[0];
+    }
+
+    function stocksOf(gid) {
+        return store.groupStocks(gid);
+    }
+
+    /* ---------------- 分页指示器 ---------------- */
+    function dotsHtml(list, idx) {
+        var dots = '';
+        for (var i = 0; i < list.length; i++) {
+            dots += '<button type="button" class="pg-dot' + (i === idx ? ' is-active' : '') + '"'
+                + ' data-i="' + i + '"'
+                + ' aria-label="查看分组：' + util.escapeHTML(list[i].name) + '"'
+                + ' aria-current="' + (i === idx ? 'true' : 'false') + '"></button>';
+        }
+        return '<div class="stats-pager" aria-label="左右滑动或点击切换分组，共 ' + list.length + ' 个分组">'
+            + dots + '</div>';
+    }
+
+    /** 只切换高亮 class，不重建 DOM —— 胶囊宽度的补间才不会断 */
+    function updatePager(index) {
+        if (!pagerEl) return;
+        var dots = pagerEl.querySelectorAll('.pg-dot');
+        for (var i = 0; i < dots.length; i++) {
+            dots[i].classList.toggle('is-active', i === index);
+            dots[i].setAttribute('aria-current', i === index ? 'true' : 'false');
+        }
     }
 
     /* ---------------- 概览格 ---------------- */
@@ -79,12 +133,7 @@
         return '<div class="ext-card">' + rows + '</div>';
     }
 
-    /* ---------------- 档位卡 ----------------
-       一张卡只有三级信息：档位 + 门槛（小字）→ 只数（大数字）→ 命中条。
-       右侧百分比 = 达标只数 / 样本，样本数就标在百分比下面 ——
-       不标出来，127 只配 43% 看起来就是算错了（127/330 明明是 38.5%）。
-       整格可点：点开从底部升起这一档的明细列表。0 只的格子退成只读，
-       点开一个空列表等于让人白点一次，不如干脆不给可点的暗示。 */
+    /* ---------------- 档位卡 ---------------- */
     function cardHtml(level, tally) {
         var rate = tally.rate;
         var width = rate === null ? 0 : Math.max(rate > 0 ? 1.5 : 0, Math.min(100, rate));
@@ -92,7 +141,6 @@
         var dim = tally.count ? '' : ' is-zero';
 
         return '<button type="button" class="level-card is-' + level.family + dim + '"'
-            /* data-id 才是唯一入口：high 维度里六张卡的 key 都是 D2，用 key 找会张冠李戴 */
             + ' data-id="' + util.escapeHTML(level.id) + '"'
             + (tally.count ? '' : ' disabled')
             + ' aria-label="' + util.escapeHTML(level.key + ' ' + level.rule + '，'
@@ -102,7 +150,6 @@
             + '<span class="level-rule">' + util.escapeHTML(level.rule) + '</span>'
             + '</span>'
             + '<span class="level-figure">'
-            /* 只数与单位同处一个行盒，基线才咬得住（不同字体族也不飘） */
             + '<span class="level-num">' + tally.count + '</span>'
             + '<span class="level-rate">'
             + '<span class="level-rate-val">' + rateText + '</span>'
@@ -113,8 +160,6 @@
             + '</button>';
     }
 
-    /* 三组统计分区：收盘正向 / 收盘反向 / 盘中最高。
-       dot 决定小圆点的颜色：红=涨、绿=跌、橙=盘中冲高。 */
     var SECTIONS = [
         { family: 'up', title: '正向达标', desc: '收盘涨幅超过门槛', dot: '' },
         { family: 'down', title: '反向达标', desc: '收盘跌幅超过门槛', dot: 'is-down' },
@@ -138,67 +183,173 @@
             + '</section>';
     }
 
-    function render() {
-        /* 统计口径（不给用户看，记在这里备查）：
-           1. 建仓价 = D1 的最低价（D0 只是加入观察的那天，D1 才建仓）；
-              追踪到 D15 截止，之后不再收录行情。
-           2. 档位卡百分比 = 达标只数 ÷ 样本；样本（标在百分比下方）是已走到该天数
-              且有真实收盘价的股票，还没走到那天的既不算达标也不进分母。
-           3. 正向看涨过门槛，反向看跌过门槛；点档位卡看达标名单。
-           4. 「最高累计」= D1…D15 每天四格里「最高%」（最高价 / 当日前收 - 1）
-              逐个相加，不复利、不折算，衡量「每天冲高那一截叠起来有多厚」，
-              不是到手收益。
-           重渲染（切分组 / 切页）时先把明细面板收掉：
-           它里面装的是上一个分组的数据，留着就会说谎 */
-        if (BT.levelSheet) BT.levelSheet.close();
-
-        var items = allStocks();
-        var stocks = items.map(function (item) { return item.stock; });
-        var group = store.activeGroup();
+    /* ---------------- 单页 ---------------- */
+    function pageHtml(group) {
+        var stocks = stocksOf(group.id);
         var groupName = group ? group.name : '当前分组';
 
         var head = '<header class="view-head">'
             + '<p class="view-eyebrow">当前分组 · ' + util.escapeHTML(groupName) + '</p>'
             + '<div class="view-title-row">'
             + '<h2 class="view-title">达标统计</h2>'
-            + '<span class="view-count">' + items.length
+            + '<span class="view-count">' + stocks.length
             + '<span class="view-count-unit">只</span></span>'
             + '</div>'
             + '</header>';
 
-        if (!items.length) {
-            container().innerHTML = '<div class="stats-view">' + head
-                + '<div class="empty-card fav-empty">'
+        var content = !stocks.length
+            ? '<div class="empty-card fav-empty">'
                 + '<div class="empty-title">「' + util.escapeHTML(groupName) + '」还没有可以统计的标的</div>'
                 + '<div class="empty-desc">录入标的并同步行情后，这里会按 D2 / D3 / D5 / D10 / D15 统计涨跌达标情况</div>'
                 + '</div>'
-                + '</div>';
-            return;
-        }
-
-        container().innerHTML = '<div class="stats-view">'
-            + head
-            + overviewHtml(core.summaryOf(stocks))
+            : overviewHtml(core.summaryOf(stocks))
             + SECTIONS.map(function (section) {
                 return sectionHtml(section, stocks);
-            }).join('')
-            + '</div>';
+            }).join('');
+
+        return '<section class="stats-page" data-gid="' + util.escapeHTML(group.id) + '">'
+            + head + content + '</section>';
     }
 
-    function teardown() {
-        // 切页 / 重渲染时把明细面板一起收掉，避免它挂在新页面上
+    /* ---------------- 渲染 ---------------- */
+    function render() {
+        /* 口径：建仓价 = D1 收盘价（D0 观察日，D1 建仓），追踪到 D15 截止。
+           档位卡百分比 = 达标只数 ÷ 样本；样本是已走到该天且有真实收盘价的股票。
+           重渲染时收掉明细面板，避免它挂着上一个分组的数据。 */
+        if (BT.levelSheet) BT.levelSheet.close();
+
+        /* 首次进入或分组被删时，把视图定位到当前全局分组 */
+        if (!viewGroupId || !store.groupById(viewGroupId)) {
+            viewGroupId = store.activeGroupId();
+        }
+
+        var list = groupList();
+        var idx = indexOfGroup(viewGroupId);
+        var pages = list.map(pageHtml).join('');
+
+        /* 轨道一次性铺开所有分组页：滑动时相邻页真实存在，右边不会再空一块。
+           指示器放在轨道外，位移只作用于 .stats-track，它不会被带走。 */
+        container().innerHTML = '<div class="stats-shell">'
+            + '<div class="stats-track">'
+            + pages
+            + '</div>'
+            + dotsHtml(list, idx)
+            + '</div>';
+
+        trackEl = container().querySelector('.stats-track');
+        pagerEl = container().querySelector('.stats-pager');
+        setTrack(idx, 0, false);
+    }
+
+    /* ---------------- 横向切页 ---------------- */
+    var swipe = null;
+    var SWIPE_THRESHOLD = 0.18;   // 超过页宽 18% 或速度够快就切页
+
+    function pageWidth() {
+        /* 必须用 shell 的实际宽度：容器 clientWidth 含左右 padding，
+           拿它当页宽会逐页累积偏移，切到后面几页时卡片对不齐 */
+        var shell = trackEl && trackEl.parentElement;
+        return (shell && shell.clientWidth) || container().clientWidth || window.innerWidth;
+    }
+
+    /** 一页的步进宽度：页宽 + 页间距。gap 从样式读取，避免与 CSS 写两份 */
+    function pageStep() {
+        var width = pageWidth();
+        var gap = 0;
+        if (trackEl && window.getComputedStyle) {
+            gap = parseFloat(window.getComputedStyle(trackEl).columnGap) || 0;
+        }
+        return width + gap;
+    }
+
+    /** 位移轨道：按「页宽 + 间距」算像素，跟手时叠加偏移 */
+    function setTrack(index, dx, animate) {
+        if (!trackEl) return;
+        trackEl.classList.toggle('is-snapping', !!animate);
+        var x = -index * pageStep() + (dx || 0);
+        trackEl.style.transform = 'translate3d(' + x.toFixed(1) + 'px,0,0)';
+    }
+
+    /** 切到某一页：只动 transform + 高亮，不重建 DOM（否则胶囊补间会断、内容会闪） */
+    function goTo(index, animate) {
+        var list = groupList();
+        if (index < 0 || index >= list.length) return;
+        viewGroupId = list[index].id;
+        setTrack(index, 0, animate);
+        updatePager(index);
         if (BT.levelSheet) BT.levelSheet.close();
     }
 
-    /* 事件挂在 #appContent 上、只绑一次：视图每次都用 innerHTML 重建，
-       绑在卡片上会随节点一起消失；绑在容器上则一直有效，靠选择器过滤即可。 */
-    var bound = false;
+    function onPointerDown(event) {
+        if (BT.app && BT.app.activeTab && BT.app.activeTab() !== 'stats') return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        /* 指示器上的点按交给 click 处理；明细浮层的手势不抢 */
+        if (event.target.closest('.stats-pager, .sheet-panel, .stats-sheet-panel')) return;
+        if (!container().querySelector('.stats-shell')) return;
+
+        swipe = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            dx: 0,
+            index: indexOfGroup(viewGroupId),
+            axis: null,
+            at: Date.now()
+        };
+    }
+
+    function onPointerMove(event) {
+        if (!swipe || event.pointerId !== swipe.pointerId) return;
+        var dx = event.clientX - swipe.startX;
+        var dy = event.clientY - swipe.startY;
+
+        if (!swipe.axis) {
+            if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+            if (Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; }  // 纵向滚动让给浏览器
+            swipe.axis = 'x';
+        }
+        event.preventDefault();
+
+        /* 到边加阻尼，手感更像原生分页 */
+        var n = groupList().length;
+        if ((swipe.index === 0 && dx > 0) || (swipe.index === n - 1 && dx < 0)) dx *= 0.32;
+        swipe.dx = dx;
+        setTrack(swipe.index, dx, false);
+    }
+
+    function onPointerUp(event) {
+        if (!swipe) return;
+        var state = swipe;
+        swipe = null;
+        if (state.axis !== 'x') return;
+
+        var w = pageWidth();
+        var elapsed = Math.max(1, Date.now() - state.at);
+        var speed = Math.abs(state.dx) / elapsed;      // px/ms
+        var shouldSwitch = Math.abs(state.dx) > w * SWIPE_THRESHOLD
+            || (speed > 0.35 && Math.abs(state.dx) > 30);
+        var next = state.index + (state.dx < 0 ? 1 : -1);
+
+        if (!shouldSwitch || next < 0 || next >= groupList().length) {
+            setTrack(state.index, 0, true);   // 不够就回弹
+            return;
+        }
+        goTo(next, true);
+    }
+
+    function teardown() {
+        if (BT.levelSheet) BT.levelSheet.close();
+        swipe = null;
+    }
 
     function openLevel(button) {
         if (!button || button.disabled || !BT.levelSheet) return;
         var level = core.levelById(button.dataset.id);
         if (!level) return;
-        BT.levelSheet.open(level, allStocks().map(function (item) { return item.stock; }));
+        /* 卡片可能属于相邻页（滑动中露出来的），按它自己那一页的分组取数 */
+        var page = button.closest('.stats-page');
+        var gid = page ? page.dataset.gid : viewGroupId;
+        BT.levelSheet.open(level, stocksOf(gid));
     }
 
     function bindEvents() {
@@ -206,8 +357,21 @@
         bound = true;
 
         container().addEventListener('click', function (event) {
+            var dot = event.target.closest ? event.target.closest('.pg-dot') : null;
+            if (dot) { goTo(Number(dot.dataset.i), true); return; }
             var card = event.target.closest ? event.target.closest('.level-card') : null;
             if (card) openLevel(card);
+        });
+
+        container().addEventListener('pointerdown', onPointerDown);
+        document.addEventListener('pointermove', onPointerMove, { passive: false });
+        document.addEventListener('pointerup', onPointerUp);
+        document.addEventListener('pointercancel', onPointerUp);
+        /* 视口宽度变了，页宽跟着变，重算轨道位移才不会错位 */
+        window.addEventListener('resize', function () {
+            if (trackEl && BT.app && BT.app.activeTab && BT.app.activeTab() === 'stats') {
+                setTrack(indexOfGroup(viewGroupId), 0, false);
+            }
         });
     }
 

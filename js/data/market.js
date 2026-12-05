@@ -29,6 +29,7 @@
 
     var API = {
         emKline: 'https://push2his.eastmoney.com/api/qt/stock/kline/get',
+        emQuote: 'https://push2.eastmoney.com/api/qt/stock/get',
         emSearch: 'https://searchapi.eastmoney.com/api/suggest/get',
         emToken: 'D43BF722C8E33BDC906FB84D85E326E8',
         emUt: 'fa5fd1943c7b386f172d6893dbfba10b',
@@ -43,6 +44,7 @@
         klineTTL: 60000,      // 交易时段日线缓存
         klineTTLIdle: 1800000,// 非交易时段日线缓存
         searchTTL: 600000,    // 检索结果缓存
+        industryTTL: 86400000,// 行业归属一天变不了，缓存一天
         maxSync: 60           // 单轮最多同步标的数
     };
 
@@ -55,6 +57,7 @@
        分开计数才能既止住无效重试，又不误伤还能用的接口。 */
     var providers = {
         emhis: { label: '东方财富行情', fails: 0, until: 0, cool: 120000 },
+        emquote: { label: '东方财富快照', fails: 0, until: 0, cool: 60000 },
         emsearch: { label: '东方财富检索', fails: 0, until: 0, cool: 60000 },
         tencent: { label: '腾讯行情', fails: 0, until: 0, cool: 60000 }
     };
@@ -402,6 +405,55 @@
         return name || ('股票 ' + code);
     }
 
+    /* ---------------- 所属行业 ----------------
+       东方财富 push2 快照的 f127 就是「所属行业」（如 600103 → 造纸）。
+       纯补充信息：拿不到就留空，绝不阻塞行情主流程，也不会误伤熔断状态。 */
+    var industryInflight = Object.create(null);
+
+    function findIndustry(secid) {
+        if (!secid) return Promise.resolve(null);
+        var key = 'i:' + secid;
+        var hit = cacheGet(key, CFG.industryTTL);
+        if (hit) return Promise.resolve(hit);
+        if (industryInflight[key]) return industryInflight[key];
+
+        var task = request('emquote', function () {
+            return jsonp(API.emQuote, { secid: secid, fields: 'f57,f58,f127' });
+        }).then(function (payload) {
+            var data = payload && payload.data;
+            var name = data && typeof data.f127 === 'string' ? data.f127.trim() : '';
+            var industry = name || null;
+            cacheSet(key, industry);
+            return industry;
+        }, function () {
+            /* 行业是锦上添花：失败只在本次留空，下次刷新会再试 */
+            return null;
+        });
+
+        var wrapped = task.then(function (value) {
+            delete industryInflight[key];
+            return value;
+        }, function (error) {
+            delete industryInflight[key];
+            throw error;
+        });
+        industryInflight[key] = wrapped;
+        return wrapped;
+    }
+
+    /** 补齐单只标的的行业标签：拿到就回填落盘并通知界面刷新。
+        必须在同步入口无条件调用 —— 老数据命中日线缓存时不会走到取数回调，
+        行业就永远补不上（这正是「详情页看不到行业」的根因）。 */
+    function ensureIndustry(stock) {
+        if (!stock || stock.industry || !stock.secid) return;
+        findIndustry(stock.secid).then(function (industry) {
+            if (!industry || stock.industry) return;
+            stock.industry = industry;
+            if (BT.store && BT.store.persistSoon) BT.store.persistSoon();
+            notify();
+        });
+    }
+
     /** 把用户输入解析成 { code, name, secid }；查不到就抛错，绝不凭空造标的 */
     function resolve(text) {
         var raw = String(text || '').trim();
@@ -691,6 +743,10 @@
             stock.secid = guessSecid(stock.code);
         }
 
+        /* 行业标签与日线解耦：无论日线是现取还是命中缓存，都在这里补一次。
+           带去重 + 缓存 + 失败静默，重复调用没有额外请求。 */
+        ensureIndustry(stock);
+
         if (!options.force && stock.track && stock.track.length) {
             /* 走完 D0…D15 就不再取数：既不给接口添无意义的请求，
                也不会因为「最后一天不是今天」而每次渲染都判定为过期。 */
@@ -790,6 +846,7 @@
         syncMany: syncMany,
         resolve: resolve,
         search: search,
+        findIndustry: findIndustry,
         guessSecid: guessSecid,
         isTradingTime: isTradingTime,
         onStatus: onStatus,

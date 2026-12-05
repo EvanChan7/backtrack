@@ -45,19 +45,25 @@
        拿不到数据时只显示「—」和原因，绝不编造数字。 */
     function metaText(stock, metrics) {
         var code = util.escapeHTML(stock.code || '--');
-        /* 「追踪 N 天」单独包一层：320 窄屏放不下时只收这一段，
-           代码永远保留，不会出现「追踪 15…」这种半截文案 */
+        /* 代码之后不再堆「追踪 N 天」：那句话和「Dn累计」标签重复，
+           留一行干净的代码，信息交给右侧的进度标签去说。 */
         if (metrics.validCount) {
             /* 还没走到建仓日（D1）就还没有成本价，没有持仓可言：
                说清楚在等什么，别让一个孤零零的「-」像出了故障。 */
             if (!quote.entryPrice(stock.track)) {
                 return code + '<span class="meta-days"> · 待建仓</span>';
             }
-            return code + '<span class="meta-days"> · 追踪 ' + metrics.daysTracked + ' 天</span>';
+            return code;
         }
         if (stock.syncState === 'loading') return code + ' · 同步行情中';
         if (stock.syncState === 'error') return code + ' · 行情暂未取到';
         return code + ' · 待同步';
+    }
+
+    /** 「累计」标签的动态文案：走到第几天就写 D几累计（D0 尚未建仓时写「累计」） */
+    function cumulativeLabel(metrics) {
+        var days = metrics && metrics.daysTracked;
+        return days > 0 ? 'D' + days + '累计' : '累计';
     }
 
     /* ---------------- 行内达标标识 ----------------
@@ -132,7 +138,7 @@
             + '<span class="perf-label">' + dayLabel + '</span></div>'
             + '<div class="perf-cell">'
             + '<span class="perf-val ' + cumulativeClass + '">' + util.formatPercent(m.cumulative) + '</span>'
-            + '<span class="perf-label">累计</span></div>'
+            + '<span class="perf-label">' + cumulativeLabel(m) + '</span></div>'
             + '</div>'
             + '</div>'
             + '</div>'
@@ -155,6 +161,7 @@
         var endedCount = 0;
         var cumSum = 0;
         var cumCount = 0;
+        var maxDays = 0;
 
         stocks.forEach(function (stock) {
             var m = quote.returnsOf(stock);
@@ -162,7 +169,11 @@
                 if (m.ended) { endedSum += m.today; endedCount++; }
                 else { todaySum += m.today; todayCount++; }
             }
-            if (m.cumulative !== null) { cumSum += m.cumulative; cumCount++; }
+            if (m.cumulative !== null) {
+                cumSum += m.cumulative;
+                cumCount++;
+                if (m.daysTracked > maxDays) maxDays = m.daysTracked;
+            }
         });
 
         var live = todayCount > 0;
@@ -172,7 +183,8 @@
                 ? todaySum / todayCount
                 : (endedCount ? endedSum / endedCount : null),
             todayLabel: live ? '今日' : (endedCount ? 'D15' : '今日'),
-            cumulative: cumCount ? cumSum / cumCount : null
+            cumulative: cumCount ? cumSum / cumCount : null,
+            cumulativeLabel: maxDays > 0 ? 'D' + maxDays + '累计' : '累计'
         };
     }
 
@@ -307,7 +319,7 @@
             + '</span>'
             + '<span class="card-perf">'
             + perfCell(agg.today, agg.todayLabel)
-            + perfCell(agg.cumulative, '累计')
+            + perfCell(agg.cumulative, agg.cumulativeLabel)
             + '</span>'
             + '</div>'
             + '<div class="card-body" id="' + bodyId + '">'
@@ -355,7 +367,7 @@
         if (!perf) return;
 
         var agg = cardAggregate(stocks);
-        perf.innerHTML = perfCell(agg.today, agg.todayLabel) + perfCell(agg.cumulative, '累计');
+        perf.innerHTML = perfCell(agg.today, agg.todayLabel) + perfCell(agg.cumulative, agg.cumulativeLabel);
 
         var meta = card.querySelector('.card-meta');
         if (meta) {

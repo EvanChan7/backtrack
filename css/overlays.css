@@ -211,21 +211,17 @@
     font-size: 12px;
     letter-spacing: .02em;
 }
-.drawer-days {
+/* 所属行业：直接写行业名（如「造纸」），不给「行业」前缀 */
+.drawer-industry {
     color: var(--text-tertiary);
-    font-family: var(--font-num-sm);
     font-size: 10.5px;
     line-height: 16px;
 }
-/* 代码与天数之间补一个间隔点，避免「600519 追踪 15 天」读成一串 */
-.drawer-days::before {
+.drawer-industry[hidden] { display: none; }
+/* 代码与行业之间补一个间隔点，避免「600519 造纸」读成一串 */
+.drawer-industry::before {
     content: "·";
     margin-right: 8px;
-    color: #5E5E63;
-}
-/* 追踪窗口走完（D15）：标一句「已截止」，说明天数停在这里是设计而不是缺数据 */
-.drawer-days.is-ended::after {
-    content: " · 已截止";
     color: #5E5E63;
 }
 /* 建仓价：所有「相对成本」的指标都以它为 100%，
@@ -529,6 +525,72 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     line-height: 1.55;
 }
 
+/* ================= 录入弹窗（极简：两格 + 回车保存） ================= */
+.modal-content--add {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(90%, 360px);
+    padding: 24px 22px 20px;
+}
+.add-field {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 6px 0 16px;
+    border-radius: 16px;
+    background: var(--bg-elevated);
+    font-size: 16px;
+    letter-spacing: -.01em;
+}
+.add-date {
+    justify-content: space-between;
+    color: var(--text-primary);
+    font-family: var(--font-num-sm);
+    transition: background var(--dur) var(--ease);
+}
+.add-date .icon { width: 20px; height: 20px; color: var(--text-secondary); }
+.add-date:hover { background: var(--bg-hover); }
+.add-date:active { background: var(--bg-hover); }
+
+.add-stock { position: relative; padding-right: 4px; }
+.add-stock input {
+    flex: 1;
+    min-width: 0;
+    height: 52px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 16px;
+    letter-spacing: -.01em;
+}
+.add-stock input::placeholder { color: var(--text-tertiary); }
+.add-scan {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    color: var(--text-secondary);
+    flex: none;
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.add-scan .icon { width: 21px; height: 21px; }
+.add-scan:hover { background: rgba(255, 255, 255, .07); color: var(--text-primary); }
+.add-scan:active { background: rgba(255, 255, 255, .12); color: var(--text-primary); transform: scale(.94); }
+
+.modal-content--add .form-hint--inline { margin: 0; padding-left: 4px; }
+.add-tip {
+    margin-top: 2px;
+    color: var(--text-tertiary);
+    font-size: 11px;
+    text-align: center;
+}
+
 .btn-submit {
     width: 100%;
     min-height: 50px;
@@ -574,10 +636,10 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
    它必须是渲染状态、且面积足够被手指点到，所以做成 44×44、opacity 0。 */
 .scan-file {
     position: absolute;
-    top: 2px;
-    right: 2px;
+    top: 4px;
+    right: 6px;
     width: 44px;
-    height: calc(100% - 4px);
+    height: 44px;
     opacity: 0;
     cursor: pointer;
     z-index: 2;
@@ -1156,7 +1218,7 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     .tl-change { font-size: 12.5px; }
     .tl-grid { gap: 6px; padding: 11px 10px 12px; }
     .tl-value { font-size: 13px; }
-    .drawer-days { font-size: 10px; }
+    .drawer-industry { font-size: 10px; }
 }
 
 /* ================= 组内检索（Dock 放大镜唤起的全屏覆盖层） ================= */
@@ -1167,7 +1229,8 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     display: flex;
     flex-direction: column;
     background: var(--bg-base);
-    padding: calc(max(10px, var(--safe-t)) + 10px) 16px 0;
+    /* 与列表共用 --page-gutter：卡片离屏幕 4px，全站一套边距 */
+    padding: calc(max(10px, var(--safe-t)) + 10px) var(--page-gutter) 0;
     max-width: 552px;
     margin: 0 auto;
     opacity: 0;
@@ -1237,7 +1300,8 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     height: 30px;
     display: flex;
     align-items: center;
-    padding-left: 15px;
+    /* 与 .search-head 的 12px 同值：结果计数与分组标题共用一条左基准线 */
+    padding-left: 12px;
     color: var(--text-tertiary);
     font-size: 11.5px;
 }
@@ -1300,18 +1364,22 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     align-items: flex-end;
     gap: 3px;
 }
+/* 数字三列（股价 / 今日 / 累计）与主列表同一套字族、字号与字重：
+   font-num-sm + 14.5px / 400，tabular-nums 保证小数点对齐、不跳列 */
 .si-price-val {
-    font-family: var(--font-num);
+    font-family: var(--font-num-sm);
     font-size: 14.5px;
     font-weight: 400;
-    line-height: 1;
-    letter-spacing: -.01em;
+    line-height: 1.15;
+    letter-spacing: -.025em;
     font-variant-numeric: tabular-nums;
 }
 .si-price-label {
     color: var(--text-tertiary);
     font-size: 9.5px;
-    letter-spacing: .04em;
+    font-weight: 400;
+    line-height: 1.2;
+    letter-spacing: .09em;
 }
 
 /* 分节：节头一次说清「哪个分组 · 哪天录入的」，卡片就不用每张都重复 */
@@ -1350,18 +1418,21 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 2px;
-    font-family: var(--font-num);
+    gap: 3px;
+    font-family: var(--font-num-sm);
     font-size: 14.5px;
-    font-weight: 600;
-    line-height: 1;
+    font-weight: 400;
+    line-height: 1.15;
+    letter-spacing: -.025em;
     font-variant-numeric: tabular-nums;
 }
 .si-val i {
     font-style: normal;
-    font-family: var(--font-num-sm);
+    font-family: var(--font-ui);
     font-size: 9.5px;
     font-weight: 400;
+    line-height: 1.2;
+    letter-spacing: .09em;
     color: var(--text-tertiary);
 }
 .search-empty {

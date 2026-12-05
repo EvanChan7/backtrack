@@ -164,10 +164,13 @@ img, svg { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    /* 滑动指示器与右下角两颗圆钮（搜索/添加）的位移是导航反馈，保留动效；
-       其余动效照常降级。新按钮进 Dock 时记得同步进这个白名单，
+    /* 导航反馈类动效加入白名单，保留丝滑感：
+       · .tab-glider / .fab-add / .fab-search —— Dock 的滑动与圆钮位移；
+       · .pg-dot —— 统计页分组分页胶囊的宽度补间；
+       · .stats-track —— 统计页左右滑动切组的轨道位移。
+       其余动效照常降级。新按钮进 Dock 时记得同步进白名单，
        否则减弱动态环境下它会瞬移（搜索钮就栽过这一跤）。 */
-    *:not(.tab-glider):not(.fab-add):not(.fab-search), *::before, *::after {
+    *:not(.tab-glider):not(.fab-add):not(.fab-search):not(.pg-dot):not(.stats-track), *::before, *::after {
         scroll-behavior: auto !important;
         transition-duration: .01ms !important;
         transition-delay: 0s !important;

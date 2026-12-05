@@ -85,15 +85,13 @@
         var group = store.activeGroup();
         var groupId = store.activeGroupId();
 
-        if (!date || !query) { util.showToast('请填写推荐日期和股票代码/名称'); return; }
+        if (!date || !query) { util.showToast('请选择日期并输入股票代码或名称'); return; }
         if (!util.isValidISODate(date)) { util.showToast('日期无效，请重新选择'); return; }
         if (date > util.todayISO()) { util.showToast('推荐日期不能晚于今天'); return; }
         if (query.length > 40) { util.showToast('股票名称或代码最多输入 40 个字符'); return; }
 
-        var originalText = button.textContent;
         submitting = true;
-        button.disabled = true;
-        button.textContent = '正在校验…';
+        if (button) button.disabled = true;
 
         identify(query).then(function (info) {
             if (store.hasDuplicate(date, info.code, info.name)) {
@@ -114,8 +112,6 @@
             store.addStock(date, stock, groupId);
             store.setSelectedDate(date);
 
-            button.textContent = '正在保存…';
-
             return store.persist(false).then(function (ok) {
                 close();
                 BT.app.render({ scrollActive: true });
@@ -134,8 +130,7 @@
             util.showToast(message);
         }).then(function () {
             submitting = false;
-            button.disabled = false;
-            button.textContent = originalText;
+            if (button) button.disabled = false;
         });
     }
 

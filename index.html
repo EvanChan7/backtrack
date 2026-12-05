@@ -155,11 +155,11 @@
         <rect x="15.4" y="4" width="4.6" height="16.2" rx="2.3" fill="currentColor" opacity=".5"/>
     </symbol>
 
-    <!-- 截图识别（相机：和电商「拍照搜同款」同一个语义） -->
-    <symbol id="i-scan" viewBox="0 0 24 24">
-        <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
-              d="M4.3 8.9h2.5l1.4-2.2h7.6l1.4 2.2h2.5a1.7 1.7 0 0 1 1.7 1.7v7.1a1.7 1.7 0 0 1-1.7 1.7H4.3a1.7 1.7 0 0 1-1.7-1.7v-7.1a1.7 1.7 0 0 1 1.7-1.7z"/>
-        <circle cx="12" cy="13.9" r="3.3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    <!-- 截图识别（相机）：与 i-calendar 同一套 1024 面性描边风格，笔画等重 -->
+    <symbol id="i-scan" viewBox="0 0 1024 1024">
+        <path fill="currentColor" fill-rule="evenodd" d="M192 288h640a96 96 0 0 1 96 96v352a96 96 0 0 1-96 96H192a96 96 0 0 1-96-96V384a96 96 0 0 1 96-96zm0 64a32 32 0 0 0-32 32v352a32 32 0 0 0 32 32h640a32 32 0 0 0 32-32V384a32 32 0 0 0-32-32H192z"/>
+        <path fill="currentColor" d="M392 224h240a32 32 0 0 1 32 32v32H360v-32a32 32 0 0 1 32-32z"/>
+        <path fill="currentColor" fill-rule="evenodd" d="M512 400a144 144 0 1 0 0 288 144 144 0 0 0 0-288zm0 64a80 80 0 1 1 0 160 80 80 0 0 1 0-160z"/>
     </symbol>
 
     <!-- 导出（分享给微信 / 存到本地） -->
@@ -178,6 +178,19 @@
     <symbol id="i-pencil" viewBox="0 0 24 24">
         <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0 0-3L17.8 5a2.1 2.1 0 0 0-3 0L4 15.8V20z"/>
         <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M13.6 6.2l4.2 4.2"/>
+    </symbol>
+
+    <!-- 设置（齿轮，线性描边与 i-pencil 同重） -->
+    <symbol id="i-gear" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+              d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z"/>
+        <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+              d="M19.3 14.2a1.6 1.6 0 0 0 .32 1.76l.06.06a1.95 1.95 0 1 1-2.76 2.76l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.97 1.47v.17a1.95 1.95 0 1 1-3.9 0v-.09a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.76.32l-.06.06a1.95 1.95 0 1 1-2.76-2.76l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.97h-.17a1.95 1.95 0 1 1 0-3.9h.09a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.76l-.06-.06A1.95 1.95 0 1 1 8.44 5.6l.06.06a1.6 1.6 0 0 0 1.76.32h.08a1.6 1.6 0 0 0 .97-1.47v-.17a1.95 1.95 0 1 1 3.9 0v.09a1.6 1.6 0 0 0 .97 1.46 1.6 1.6 0 0 0 1.76-.32l.06-.06a1.95 1.95 0 1 1 2.76 2.76l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.97h.17a1.95 1.95 0 1 1 0 3.9h-.09a1.6 1.6 0 0 0-1.42.97z"/>
+    </symbol>
+
+    <!-- 拖动把手（两条横线，用于长按排序） -->
+    <symbol id="i-lines" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 7h6M9 12h6M9 17h6"/>
     </symbol>
 
     <!-- 复制分组（两叠纸，后面那叠露出一个角） -->
@@ -305,7 +318,7 @@
                 <div class="drawer-title" id="drawerName">—</div>
                 <div class="drawer-code-line">
                     <span class="drawer-code" id="drawerCode">—</span>
-                    <span class="drawer-days" id="statDaysWrap">追踪 - 天</span>
+                    <span class="drawer-industry" id="drawerIndustry" hidden></span>
                     <span class="drawer-entry" id="statEntry" hidden>建仓 <span id="statEntryPrice">—</span></span>
                 </div>
             </div>
@@ -320,7 +333,7 @@
         </div>
         <div class="core-stats">
             <div class="stat-item">
-                <span class="stat-label" title="最新收盘价相对建仓价（D1 最低价）的涨跌幅">收盘累计</span>
+                <span class="stat-label" title="最新收盘价相对建仓价（D1 收盘价）的涨跌幅">收盘累计</span>
                 <span class="stat-val" id="statReturn">-</span>
             </div>
             <div class="stat-item">
@@ -328,7 +341,7 @@
                 <span class="stat-val stat-val--sm" id="statHigh">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label" title="建仓（D1 最低价）起按时间顺序维护历史最高净值（最高价参与），逐点计算相对该峰值的回撤后取最深值">最大回撤</span>
+                <span class="stat-label" title="建仓（D1 收盘价）起按时间顺序维护历史最高净值（最高价参与），逐点计算相对该峰值的回撤后取最深值">最大回撤</span>
                 <span class="stat-val stat-val--sm" id="statHighLow">-</span>
             </div>
         </div>
@@ -337,40 +350,30 @@
 </div>
 
 <!-- ============ 录入推荐 ============ -->
+<!-- 录入推荐：极简两格（日期选择 + 代码输入），无标题无按钮，回车即保存 -->
 <div class="modal" id="addModal">
-    <div class="modal-content">
-        <h3 class="modal-title">录入推荐</h3>
+    <div class="modal-content modal-content--add">
+        <!-- 点击后弹出三列滚轮（年 / 月 / 日），真正的值存在隐藏域里 -->
+        <button class="add-field add-date" id="inputDateBtn" type="button" aria-haspopup="dialog" aria-label="选择推荐日期">
+            <span id="inputDateText">—</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>
+        </button>
+        <input type="hidden" id="inputDate">
 
-        <div class="form-group">
-            <label for="inputDateBtn">推荐日期</label>
-            <!-- 点击后弹出三列滚轮（年 / 月 / 日），真正的值存在隐藏域里，
-                 提交逻辑仍读 #inputDate.value，不需要改业务代码 -->
-            <button class="form-control date-field" id="inputDateBtn" type="button" aria-haspopup="dialog">
-                <span class="date-field-val" id="inputDateText">—</span>
-                <svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>
+        <div class="add-field add-stock">
+            <input type="text" id="inputStock" placeholder="代码 / 名称" autocomplete="off"
+                   autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-label="股票代码或名称">
+            <button class="add-scan" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
+                <svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg>
             </button>
-            <input type="hidden" id="inputDate">
+            <!-- 透明 file input 盖在识图按钮上：iOS 只认「用户直接点 input」的手势激活 -->
+            <input type="file" id="scanFile" class="scan-file" accept="image/*" aria-label="从截图批量识别">
         </div>
+        <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
 
-        <div class="form-group">
-            <label for="inputStock">股票代码 / 名称</label>
-            <!-- 扫描按钮放在输入框内部右侧，和「推荐日期」那格的日历图标同一个位置：
-                 一块输入域只有一个外轮廓，不再拼成「输入框 + 独立方块」两个块 -->
-            <div class="form-row">
-                <input type="text" class="form-control" id="inputStock" placeholder="600519 贵州茅台" autocomplete="off" enterkeyhint="done">
-                <button class="scan-btn" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
-                    <svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg>
-                </button>
-                <!-- 真正的 file input 透明地盖在相机图标上。
-                     为什么不让 JS 去 input.click()：iOS 的 Safari / 夸克这类
-                     WKWebView 只认「用户直接点在了 input 上」，程序触发的点击
-                     经常只弹出选择器、选完却不派发 change（旧版就是这么「没反应」的）。
-                     直接盖在上面 = 真正的手势激活，事件一定回来。 -->
-                <input type="file" id="scanFile" class="scan-file" accept="image/*" aria-label="从截图批量识别">
-            </div>
-            <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
-        </div>
-        <button class="btn-submit" id="btnConfirmAdd" type="button">保存推荐</button>
+        <p class="add-tip">回车保存</p>
+        <!-- 提交状态载体：视觉上不需要按钮，回车与识别确认都走同一个 submit -->
+        <button type="button" id="btnConfirmAdd" hidden></button>
     </div>
 </div>
 

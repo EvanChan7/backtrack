@@ -73,6 +73,7 @@
         var price = quote.lastPriceOf(stock);
         /* 已走完 D15 的，「今日」其实是截止日的涨跌，标签要诚实 */
         var dayLabel = m.ended ? 'D15' : '今日';
+        var cumLabel = m.daysTracked > 0 ? 'D' + m.daysTracked + '累计' : '累计';
 
         return '<button type="button" class="search-item" data-sid="' + esc(stock.id) + '"'
             + ' aria-label="查看 ' + esc(stock.name || '') + ' 详情">'
@@ -87,7 +88,7 @@
             + '</span>'
             + '<span class="si-perf">'
             + '<span class="si-val ' + quote.trendClass(m.today) + '">' + util.formatPercent(m.today) + '<i>' + dayLabel + '</i></span>'
-            + '<span class="si-val ' + quote.trendClass(m.cumulative) + '">' + util.formatPercent(m.cumulative) + '<i>累计</i></span>'
+            + '<span class="si-val ' + quote.trendClass(m.cumulative) + '">' + util.formatPercent(m.cumulative) + '<i>' + cumLabel + '</i></span>'
             + '</span>'
             + '</button>';
     }

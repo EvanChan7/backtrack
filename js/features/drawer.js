@@ -46,7 +46,7 @@
     }
 
     function timelineHtml(track) {
-        var entry = entryPrice(track);   // 建仓价（D1 最低价）：累计收益的 100%
+        var entry = entryPrice(track);   // 建仓价（D1 收盘价）：累计收益的 100%
 
         /* 每天的日内基准（前收）由 quote.sessionBase 统一给出：
            四格里的「最高」与页头「最高累计」用的是同一个分母，
@@ -59,7 +59,7 @@
 
             /* D0 只是加入观察的那天，还没建仓；D1 才是买点的所在日。
                所以 D0 行不显示「收盘累计」（没有持仓，无从算起），
-               D1 行标成建仓日 —— 它的「最低」就是成本价。 */
+               D1 行标成建仓日 —— 它的「收盘」就是成本价。 */
             var isWatch = (j === 0);
             var isEntry = (j === 1);
             var gain = isWatch ? null : pctFrom(record.price, entry);
@@ -117,23 +117,17 @@
         util.el('drawerCode').textContent = stock.code || '--';
         syncFavoriteButton(stock.id);
 
-        var daysWrap = util.el('statDaysWrap');
-        /* 还没走到建仓日（D1）就没有成本价，「追踪 0 天」会让人以为坏了，
-           直接说在等什么。 */
-        var entry = quote.entryPrice(metrics.track);
-        if (entry) {
-            daysWrap.textContent = '追踪 ' + (metrics.validCount ? metrics.daysTracked : util.NO_DATA) + ' 天';
-        } else {
-            /* 「追踪 … 天」这整句在没建仓时不成立，换成一句能读懂的话 */
-            daysWrap.textContent = '待建仓（D1 最低点买入）';
-        }
-        /* 走完 D15 就在天数后面标「已截止」：时间轴到此为止不是缺数据，
-           而是这只标的的追踪窗口本来就结束了 */
-        daysWrap.classList.toggle('is-ended', !!metrics.ended);
+        /* 所属行业：直接写行业名（如「造纸」），不带「行业」前缀。
+           数据由行情层随日线补齐，拿不到就不显示，绝不编造。 */
+        var industryEl = util.el('drawerIndustry');
+        var industry = String(stock.industry || '').trim();
+        industryEl.textContent = industry;
+        industryEl.hidden = !industry;
 
         /* 建仓价：所有「相对成本」的指标都以它为 100%。
            还没走到 D1 就没有建仓价，这一项直接不显示，
            而不是拿 D0 的收盘价冒充一个假的成本。 */
+        var entry = quote.entryPrice(metrics.track);
         var entryEl = util.el('statEntry');
         if (entry) {
             util.el('statEntryPrice').textContent = entry.toFixed(2);

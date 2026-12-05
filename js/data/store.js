@@ -438,6 +438,18 @@
         return group ? group.id : '';
     }
 
+    /** 按指定分组取全部标的；收藏组返回引用对应的原标的。
+        统计页左右滑动切组时用，避免改动全局 activeGroupId。 */
+    function groupStocks(groupId) {
+        if (isFavoritesGroup(groupId)) return favoriteStocks();
+        var groupDb = state.db[groupId] || {};
+        var list = [];
+        Object.keys(groupDb).forEach(function (date) {
+            if (Array.isArray(groupDb[date])) list = list.concat(groupDb[date]);
+        });
+        return list;
+    }
+
     /** 全库扁平清单：{ stock, groupId, date }。
         收藏组跳过 —— 收藏只是引用，原记录都在各自分组里，全局检索不需要重复项。 */
     function allStocks() {
@@ -527,6 +539,28 @@
             refreshDates();
         }
         return true;
+    }
+
+    /**
+     * 分组排序：把 sourceId 移到 targetId 所在的位置（iOS 长按拖动的落点）。
+     * 系统组「收藏」永远钉在最前，不参与排序，也不允许被拖到它前面。
+     * 返回是否真的动了顺序。
+     */
+    function reorderGroup(sourceId, targetId) {
+        if (!sourceId || !targetId || sourceId === targetId) return false;
+        if (isSystemGroup(sourceId) || isSystemGroup(targetId)) return false;
+
+        var from = -1;
+        var to = -1;
+        for (var i = 0; i < state.groups.length; i++) {
+            if (state.groups[i].id === sourceId) from = i;
+            if (state.groups[i].id === targetId) to = i;
+        }
+        if (from < 0 || to < 0) return false;
+
+        var moved = state.groups.splice(from, 1)[0];
+        state.groups.splice(to, 0, moved);
+        return from !== to;
     }
 
     /** 复制分组：新组名 = 原名 + 【1】（被占用就往后数），组内记录整份深拷贝。
@@ -1124,6 +1158,7 @@
         activeGroupId: activeGroupId,
         activeDb: activeDb,
         activeStocks: activeStocks,
+        groupStocks: groupStocks,
         allStocks: allStocks,
         setActiveGroup: setActiveGroup,
         isFavoritesGroup: isFavoritesGroup,
@@ -1132,6 +1167,7 @@
         duplicateGroup: duplicateGroup,
         renameGroup: renameGroup,
         removeGroup: removeGroup,
+        reorderGroup: reorderGroup,
         countStocks: countStocks,
         /* 记录 */
         ensureBatch: ensureBatch,
