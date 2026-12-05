@@ -89,7 +89,11 @@ window.BT = window.BT || {};
         if (host && host.firstChild) placeToast(host);
     }
 
-    function showToast(message) {
+    /**
+     * 轻提示。options.action = { label, onPick } 时右侧挂一个动作按钮
+     * （列表左滑删除的「撤销」用它），停留时间也相应拉长。
+     */
+    function showToast(message, options) {
         var host = el('toastHost');
         if (!host) {
             host = document.createElement('div');
@@ -98,8 +102,31 @@ window.BT = window.BT || {};
             document.body.appendChild(host);
         }
         placeToast(host);
-        host.innerHTML = '<div class="toast-message" role="status">' + escapeHTML(message) + '</div>';
+
+        var action = options && options.action;
         clearTimeout(toastTimer);
+
+        if (action && typeof action.onPick === 'function') {
+            host.classList.add('has-action');
+            host.innerHTML = '<div class="toast-message toast-message--action" role="status">'
+                + '<span class="toast-text">' + escapeHTML(message) + '</span>'
+                + '<button class="toast-action" type="button">' + escapeHTML(action.label || '撤销') + '</button>'
+                + '</div>';
+            host.querySelector('.toast-action').addEventListener('click', function () {
+                clearTimeout(toastTimer);
+                host.innerHTML = '';
+                host.classList.remove('has-action');
+                action.onPick();
+            });
+            toastTimer = setTimeout(function () {
+                host.innerHTML = '';
+                host.classList.remove('has-action');
+            }, 5000);
+            return;
+        }
+
+        host.classList.remove('has-action');
+        host.innerHTML = '<div class="toast-message" role="status">' + escapeHTML(message) + '</div>';
         toastTimer = setTimeout(function () { host.innerHTML = ''; }, 2400);
     }
 

@@ -19,26 +19,9 @@
         return store.locateStock(openStockId);
     }
 
-    /**
-     * 相对基准价的收益率。
-     * 详情页只谈百分比不谈价格：这条记录让用户赚了多少个点，才是要复盘的东西。
-     */
-    function pctFrom(value, base) {
-        if (!util.isNum(value) || !base || !(base > 0)) return null;
-        return (Number(value) / base - 1) * 100;
-    }
-
-    /**
-     * 成本价：推荐日收盘 = 买入价。
-     * 只给「累计收益」和「最大回撤」当分母 —— 这两个指标回答的是
-     * 「从建仓到现在赚/亏了多少」，基准必须是建仓成本。
-     */
-    function basePrice(track) {
-        for (var i = 0; i < track.length; i++) {
-            if (quote.isValidPrice(track[i])) return Number(track[i].price);
-        }
-        return null;
-    }
+    /* 口径统一收在 core/quote.js：详情页与统计页共用同一套定义 */
+    var pctFrom = quote.pctFrom;
+    var basePrice = quote.basePrice;
 
     /**
      * 日内基准：该交易日的前收盘价。
@@ -51,21 +34,6 @@
         var prev = record && record.prevClose;
         if (util.isNum(prev) && Number(prev) > 0) return Number(prev);
         return util.isNum(fallback) && Number(fallback) > 0 ? Number(fallback) : null;
-    }
-
-    /** 盘中最高累计：全程每根 K 线的最高价相对 D0 收盘的最大涨幅 */
-    function intradayHighCumulative(track) {
-        var base = basePrice(track);
-        if (!base) return null;
-
-        var highest = null;
-        for (var i = 0; i < track.length; i++) {
-            var record = track[i];
-            if (!quote.isValidPrice(record) || !util.isNum(record.high)) continue;
-            var pct = pctFrom(record.high, base);
-            if (pct !== null && (highest === null || pct > highest)) highest = pct;
-        }
-        return highest;
     }
 
     function cellHtml(label, value, base) {
@@ -88,6 +56,12 @@
             prevPrice = Number(item.price);
         }
 
+        /* 做T逐笔：按「日序号」建索引，画到对应那一天的下面，
+           让「累计 +15.27% 是怎么来的」可以直接一天一天对 */
+        var ledger = quote.tTradeLedger(track) || [];
+        var tradeByDay = {};
+        ledger.forEach(function (item) { tradeByDay[item.day] = item; });
+
         var html = '';
 
         for (var j = track.length - 1; j >= 0; j--) {
@@ -97,6 +71,7 @@
             var gain = pctFrom(record.price, entry);
             var base = bases[j];
             var dayIndex = 'D' + j;
+            var trade = tradeByDay[j];
 
             html += '<div class="timeline-day' + (j === 0 ? ' day0' : '') + '">'
                 + '<div class="tl-header">'
@@ -121,6 +96,18 @@
                 + cellHtml('最低', record.low, base)
                 + cellHtml('收盘', record.price, base)
                 + '</div>'
+                /* 当天这一笔做T：最高价卖、次日开盘接回（最后一天收盘接回）。
+                   只在这一天真的有台账时出现，D0（建仓日）没有。 */
+                + (trade
+                    ? '<p class="tl-ttrade">'
+                        + '<span class="tl-ttrade-tag">做T</span>'
+                        + '<span class="tl-ttrade-flow">卖 ' + trade.sell.toFixed(2)
+                        + ' → ' + (trade.buyKind === 'nextOpen' ? '次日开 ' : '收盘 ') + trade.buy.toFixed(2)
+                        + '</span>'
+                        + '<span class="tl-ttrade-pct ' + quote.trendClass(trade.pct) + '">'
+                        + util.formatPercent(trade.pct) + '</span>'
+                    + '</p>'
+                    : '')
                 + '</div>';
         }
 
@@ -152,29 +139,16 @@
         returnEl.textContent = util.formatPercent(metrics.cumulative);
         returnEl.className = 'stat-val ' + quote.trendClass(metrics.cumulative);
 
-        var highPct = intradayHighCumulative(metrics.track);
+        var highPct = quote.tTradeGain(metrics.track);
         var highEl = util.el('statHigh');
         highEl.textContent = util.formatPercent(highPct);
         highEl.className = 'stat-val stat-val--sm ' + quote.trendClass(highPct);
 
         if (metrics.validCount) {
-            /* 最大回撤：按「推荐日收盘买入」的持仓口径，取建仓之后所有
-               「最低价 / 收盘价」里最深的那个点。
-               推荐日当天的最低价发生在建仓之前（收盘才买），算进去会把
-               「当天先跌 6% 再拉涨停」误报成持仓亏了 6% —— 所以从 D1 起算。
-               全程没跌破成本时给 0.00%，不回填正数。 */
-            var base = basePrice(metrics.track);
-            var drawdown = null;
-
-            for (var d = 1; d < metrics.track.length; d++) {
-                var dayRecord = metrics.track[d];
-                if (!quote.isValidPrice(dayRecord)) continue;
-                [dayRecord.low, dayRecord.price].forEach(function (value) {
-                    var pct = pctFrom(value, base);
-                    if (pct !== null && (drawdown === null || pct < drawdown)) drawdown = pct;
-                });
-            }
-            if (drawdown === null || drawdown > 0) drawdown = 0;
+            /* 最大回撤：按时间序维护历史峰值（最高价也参与），逐点算相对峰值的
+               回撤后取最深 —— 口径见 core/quote.js 的 maxDrawdown。
+               全程没跌破峰值时给 0.00%，不回填正数。 */
+            var drawdown = quote.maxDrawdown(metrics.track);
 
             var drawdownEl = util.el('statHighLow');
             drawdownEl.textContent = util.formatPercent(drawdown);
@@ -207,6 +181,9 @@
 
         renderStock(stock);
         util.el('timelineContent').scrollTop = 0;
+
+        /* 把做T逐笔打到控制台（复利 / 单利两种口径一起），方便手算核对 */
+        if (quote.printTTrade) quote.printTTrade(stock);
 
         overlay.classList.add('active');
         drawer.classList.add('active');

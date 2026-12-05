@@ -1,9 +1,14 @@
 /* ============================================================
-   views/feed.js — 每日批次流（无限滚动 + 单开手风琴）
+   views/feed.js — 每日批次流（无限滚动 + 单开手风琴 + 左滑删除）
    ------------------------------------------------------------
    每张卡片 = 一个推荐日：卡头是日期与整卡收益，卡身是当天标的。
    同一时刻只展开一张，展开新的会自动收起旧的（最新那张默认展开）。
    点击行的事件通过委托交给 drawer。
+
+   删除入口（delete 路径必须浅）：
+     · 卡片收起时，左滑卡头 → 删除整组（这一天的全部标的）
+     · 卡片展开后，左滑单行 → 删除这只标的
+   两者都给「撤销」提示，误触可一键还原。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -16,6 +21,7 @@
     var PAGE_SIZE = 5;
 
     var cursor = 0;          // 下一条待渲染的日期索引
+    var startCursor = 0;     // 本页起始索引（删除后据此重算 cursor）
     var loading = false;
     var hasMore = true;
     var observer = null;
@@ -25,6 +31,7 @@
     var favSortDir = -1;                 // -1 降序，1 升序
 
     function scroller() { return util.el('appContent'); }
+    function isFavView() { return store.isFavoritesGroup(store.activeGroupId()); }
 
     /* ---------------- 列表骨架 ---------------- */
     function renderShell() {
@@ -46,19 +53,53 @@
         return code + ' · 待同步';
     }
 
-    /* ---------------- 单行 ---------------- */
+    /* ---------------- 行内达标标识 ----------------
+       卡片收起时只在卡头亮 D3/D5/D10/D15，展开后必须能看出「是哪只」，
+       所以把同一枚标识也挂到股票名旁边。 */
+    function rowBadgesHtml(stock) {
+        var levels = statsCore ? statsCore.levelsOf(stock) : [];
+        if (!levels.length) return '';
+        return '<span class="row-badges">'
+            + levels.map(function (level) {
+                /* lv-D3 / lv-D5 … 各给一个色相：标签会被压住一部分，
+                   颜色是唯一还认得出的线索 */
+                return '<span class="row-badge lv-' + util.escapeHTML(level.key) + '" title="'
+                    + util.escapeHTML(level.range + ' ' + level.rule + '（' + util.formatPercent(level.gain) + '）')
+                    + '">' + util.escapeHTML(level.key) + '</span>';
+            }).join('')
+            + '</span>';
+    }
+
+    /* ---------------- 单行 ----------------
+       外层是左滑容器：内容层负责位移，删除按钮永远躺在右侧被内容压着。
+       role/tabindex 仍在 .stock-row 上，键盘与读屏行为不变。 */
     function rowHtml(stock, date, extraClass) {
         var m = quote.returnsOf(stock);
         var todayClass = quote.trendClass(m.today);
         var cumulativeClass = quote.trendClass(m.cumulative);
         var spark = BT.sparkline.render(stock.track, stock.id);
+        var isFav = extraClass === 'fav-card';
+        var name = util.escapeHTML(stock.name || '未命名标的');
 
-        return '<div class="stock-row' + (extraClass ? ' ' + extraClass : '') + '" role="button" tabindex="0"'
+        return '<div class="swipe-item swipe-item--row" data-swipe="stock"'
+            + ' data-date="' + util.escapeHTML(date) + '"'
+            + ' data-stock="' + util.escapeHTML(stock.id) + '">'
+            /* 圆形按钮只放图标：文案交给 aria-label，
+               塞进 46px 的圆里会折成竖排「删/除」 */
+            + '<button class="swipe-action" type="button" tabindex="-1"'
+            + ' aria-label="' + (isFav ? '取消收藏 ' : '删除 ') + name + '">'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>'
+            + '</button>'
+            + '<div class="swipe-content">'
+            + '<div class="stock-row' + (extraClass ? ' ' + extraClass : '') + '" role="button" tabindex="0"'
             + ' data-date="' + util.escapeHTML(date) + '"'
             + ' data-stock="' + util.escapeHTML(stock.id) + '"'
-            + ' aria-label="查看 ' + util.escapeHTML(stock.name || '未命名标的') + ' 详情">'
+            + ' aria-label="查看 ' + name + ' 详情">'
             + '<div class="stock-info">'
-            + '<div class="stock-name">' + util.escapeHTML(stock.name || '未命名标的') + '</div>'
+            + '<div class="stock-title-row">'
+            + '<span class="stock-name">' + name + '</span>'
+            + rowBadgesHtml(stock)
+            + '</div>'
             + '<div class="stock-meta">' + metaText(stock, m) + '</div>'
             + '</div>'
             + '<div class="track-summary">'
@@ -70,6 +111,8 @@
             + '<div class="perf-cell">'
             + '<span class="perf-val ' + cumulativeClass + '">' + util.formatPercent(m.cumulative) + '</span>'
             + '<span class="perf-label">累计</span></div>'
+            + '</div>'
+            + '</div>'
             + '</div>'
             + '</div>'
             + '</div>';
@@ -146,6 +189,7 @@
         loading = false;
         hasMore = false;
         cursor = 0;
+        startCursor = 0;
         expandedDate = null;
 
         var items = sortedFavorites();
@@ -174,11 +218,9 @@
         if (!levels.length) return '';
         return '<span class="card-badges">'
             + levels.map(function (level) {
-                return '<button class="card-badge" type="button"'
-                    + ' data-level="' + util.escapeHTML(level.key) + '"'
-                    + ' title="' + util.escapeHTML(level.key + '：' + level.rule) + '"'
-                    + ' aria-label="查看 ' + util.escapeHTML(level.key) + ' 达标股票">'
-                    + util.escapeHTML(level.key) + '</button>';
+                return '<span class="card-badge lv-' + util.escapeHTML(level.key) + '"'
+                    + ' title="' + util.escapeHTML(level.key + '：' + level.rule) + '">'
+                    + util.escapeHTML(level.key) + '</span>';
             }).join('')
             + '</span>';
     }
@@ -204,7 +246,13 @@
 
         /* 卡头用 div 而不是 button：达标角标本身是按钮，
            套在 button 里会成为非法嵌套，点角标也会连带触发展开。 */
-        return '<section class="feed-card' + (isOpen ? ' is-open' : '') + '"'
+        return '<div class="swipe-item swipe-item--card" data-swipe="date" data-date="' + util.escapeHTML(date) + '">'
+            + '<button class="swipe-action" type="button" tabindex="-1"'
+            + ' aria-label="删除 ' + util.escapeHTML(date) + ' 整组">'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>'
+            + '</button>'
+            + '<div class="swipe-content">'
+            + '<section class="feed-card' + (isOpen ? ' is-open' : '') + '"'
             + ' data-date="' + util.escapeHTML(date) + '">'
             + '<div class="card-head" role="button" tabindex="0"'
             + ' aria-expanded="' + (isOpen ? 'true' : 'false') + '"'
@@ -230,7 +278,9 @@
             + stocks.map(function (stock) { return rowHtml(stock, date); }).join('')
             + '</div>'
             + '</div>'
-            + '</section>';
+            + '</section>'
+            + '</div>'
+            + '</div>';
     }
 
     /* ---------------- 行情同步 ----------------
@@ -288,7 +338,13 @@
             var isFav = rows[i].classList.contains('fav-card');
             var holder = document.createElement('div');
             holder.innerHTML = rowHtml(stock, rows[i].dataset.date, isFav ? 'fav-card' : '');
-            rows[i].parentNode.replaceChild(holder.firstElementChild, rows[i]);
+            var next = holder.firstElementChild;   // .swipe-item
+            var parent = rows[i].closest('.swipe-item');
+            if (parent && parent.parentNode) {
+                parent.parentNode.replaceChild(next, parent);
+            } else {
+                rows[i].parentNode.replaceChild(next.querySelector('.stock-row'), rows[i]);
+            }
             if (card) refreshCardHead(card);
             return;
         }
@@ -317,6 +373,324 @@
         } else {
             expandedDate = '';
         }
+    }
+
+    /* ============================================================
+       左滑删除
+       ------------------------------------------------------------
+       手势自己实现（pointer events），因为浏览器没有原生的 swipe-to-delete。
+       判定顺序：先看水平位移是否压过垂直，纵向就直接放行交给浏览器滚动，
+       这样列表滚动不会被手势抢走。
+       ============================================================ */
+    var SWIPE_W_FALLBACK = 62;  // 读不到 --swipe-w 时的兜底宽度
+    var SWIPE_OPEN = 0.42;      // 超过这个比例就停在打开态
+    var drag = null;            // 当前拖动状态
+    var openItem = null;        // 当前打开的那一条（同一时刻只允许一条）
+    /* 拖动结束后浏览器可能补一个 click（有时干脆不补），所以用时间窗而不是布尔标记：
+       窗口内的第一个 click 被吃掉，窗口一过自动失效 —— 否则会连带吞掉紧接着的那次真实点按 */
+    var suppressUntil = 0;
+
+    /** 读 tokens.css 里的 px 变量；读不到就用兜底值，绝不让手势终点错位 */
+    function cssPx(name, fallback) {
+        var raw = getComputedStyle(document.documentElement).getPropertyValue(name);
+        var value = parseFloat(raw);
+        return value > 0 ? value : fallback;
+    }
+
+    function swipeWidth() { return cssPx('--swipe-w', SWIPE_W_FALLBACK); }
+
+    /**
+     * 拖动位移：整块平移，不改宽度。
+     * 收窄内容会让行内网格重新分配列宽 —— 日期、代码、涨跌幅被压成一团，
+     * 视觉上像缩小了一号字体，比直接裁掉几个字难看得多。
+     * 裁切交给 .swipe-item 的 overflow: hidden，左边被切多少都认。
+     */
+    function setOffset(content, dx) {
+        content.style.transform = dx ? 'translate3d(' + dx.toFixed(1) + 'px,0,0)' : '';
+    }
+
+    /* 圆形删除按钮跟手：进度 0–1 直接映射成透明度与缩放。
+       不写成 CSS 变量是因为自定义属性不做补间，拖动时会一格一格跳。 */
+    function paintAction(item, progress) {
+        if (!item) return;
+        var btn = item.querySelector('.swipe-action');
+        if (!btn) return;
+        var p = Math.max(0, Math.min(1, progress));
+        btn.style.opacity = p.toFixed(2);
+        btn.style.transform = 'translateY(-50%) scale(' + (0.5 + 0.5 * p).toFixed(3) + ')';
+    }
+
+    /* 交还给 CSS：清掉内联值，让 .is-open 的回弹过渡从当前值接手 */
+    function clearAction(item) {
+        if (!item) return;
+        var btn = item.querySelector('.swipe-action');
+        if (!btn) return;
+        btn.style.opacity = '';
+        btn.style.transform = '';
+    }
+
+    function closeSwipe(item) {
+        if (!item) return;
+        item.classList.remove('is-open');
+        item.classList.remove('is-dragging');
+        var content = item.querySelector('.swipe-content');
+        if (content) setOffset(content, 0);
+        clearAction(item);
+        if (openItem === item) openItem = null;
+    }
+
+    function openSwipeItem(item) {
+        if (openItem && openItem !== item) closeSwipe(openItem);
+        var content = item.querySelector('.swipe-content');
+        item.classList.remove('is-dragging');
+        if (content) setOffset(content, 0);
+        clearAction(item);
+        item.classList.add('is-open');
+        openItem = item;
+    }
+
+    function onPointerDown(event) {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+        if (event.target.closest('.swipe-action')) return;      // 让动作按钮自己的 click 生效
+
+        var item = event.target.closest('.swipe-item');
+        if (!item) {
+            if (openItem) closeSwipe(openItem);
+            return;
+        }
+        /* 整组删除只在收起时可用：展开状态下卡头继续左滑没有意义，
+           单只删除交给行自己的滑动，避免两种手势打架 */
+        if (item.dataset.swipe === 'date' && item.querySelector('.feed-card.is-open')) return;
+
+        var content = item.querySelector('.swipe-content');
+        if (!content) return;
+
+        var width = swipeWidth();
+        drag = {
+            item: item,
+            content: content,
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            width: width,
+            base: item.classList.contains('is-open') ? -width : 0,
+            axis: null,
+            dx: 0,
+            moved: false
+        };
+    }
+
+    function onPointerMove(event) {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+
+        var dxRaw = event.clientX - drag.startX;
+        var dyRaw = event.clientY - drag.startY;
+
+        if (!drag.axis) {
+            if (Math.abs(dxRaw) < 6 && Math.abs(dyRaw) < 6) return;
+            if (Math.abs(dyRaw) >= Math.abs(dxRaw)) { drag = null; return; }   // 纵向滚动
+            drag.axis = 'x';
+            drag.item.classList.add('is-dragging');
+        }
+
+        event.preventDefault();
+
+        var width = drag.width;
+        var dx = drag.base + dxRaw;
+        if (dx > 0) dx *= 0.18;                                              // 向右拉出阻尼
+        if (dx < -width) dx = -width + (dx + width) * 0.22;                  // 向左越界阻尼
+
+        if (Math.abs(dxRaw) > 4) drag.moved = true;
+        drag.dx = dx;
+        setOffset(drag.content, dx);
+        paintAction(drag.item, -dx / width);
+    }
+
+    function endDrag() {
+        if (!drag) return;
+        var state = drag;
+        drag = null;
+        state.item.classList.remove('is-dragging');
+        if (state.axis !== 'x') return;
+
+        if (state.moved) suppressUntil = Date.now() + 320;
+        if (state.dx <= -state.width * SWIPE_OPEN) openSwipeItem(state.item);
+        else closeSwipe(state.item);
+    }
+
+    /* ---------------- 移除动画 ----------------
+       直接 remove 会让下面的内容「跳」上来，先塌陷高度再删节点。 */
+    function collapseOut(node, done) {
+        if (!node) { if (done) done(); return; }
+        node.style.height = node.offsetHeight + 'px';
+        node.style.overflow = 'hidden';
+        node.classList.add('is-removing');
+        node.style.pointerEvents = 'none';
+
+        requestAnimationFrame(function () {
+            node.style.height = '0px';
+            node.style.opacity = '0';
+        });
+
+        setTimeout(function () {
+            node.remove();
+            if (done) done();
+        }, 240);
+    }
+
+    function rowItemOf(stockId) {
+        var items = scroller().querySelectorAll('.swipe-item--row');
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].dataset.stock === stockId) return items[i];
+        }
+        return null;
+    }
+
+    function cardItemOf(date) {
+        var items = scroller().querySelectorAll('.swipe-item--card');
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].dataset.date === date) return items[i];
+        }
+        return null;
+    }
+
+    /** 删除后重算「下一页从哪开始」，否则无限滚动会漏掉或重复日期 */
+    function syncCursor() {
+        var rendered = scroller().querySelectorAll('.feed-card').length;
+        cursor = startCursor + rendered;
+        hasMore = cursor < store.state.dates.length;
+
+        var indicator = util.el('loadingIndicator');
+        if (!indicator) return;
+        if (!hasMore) {
+            indicator.hidden = false;
+            disconnectObserver();
+        } else {
+            indicator.hidden = true;
+            observeSentinel();
+        }
+    }
+
+    /** 删除只做了局部 DOM，桌面侧边栏的日期树与分组里的只数要单独对齐 */
+    function refreshChrome() {
+        if (BT.sidebar) BT.sidebar.render({ scrollActive: false });
+        if (BT.groups) BT.groups.render();
+    }
+
+    /** 整页都删空时回到空态，而不是留一片黑 */
+    function fallbackIfEmpty() {
+        if (scroller().querySelector('.feed-card')) return;
+        var indicator = util.el('loadingIndicator');
+        if (indicator) indicator.hidden = true;
+        resetTo(store.state.selectedDate);
+    }
+
+    /**
+     * 删除后的撤销条。
+     * 还原时连「当时看的是哪一天」一起还原 —— 删掉最新一天时 refreshDates 会把
+     * 选中日期挪到前一天，只补数据不补选中态的话，卡片会出现在列表上方看不见。
+     */
+    function undoToast(message, snapshots, expandDate, selectedDate) {
+        util.showToast(message, {
+            action: {
+                label: '撤销',
+                onPick: function () {
+                    store.restoreRemoved(snapshots);
+                    if (selectedDate) store.setSelectedDate(selectedDate);
+                    store.persist(false);
+                    if (BT.app) BT.app.render({ keepScroll: true, expandDate: expandDate });
+                }
+            }
+        });
+    }
+
+    function deleteStock(stockId) {
+        var found = store.locateStock(stockId);
+        if (!found) { util.showToast('这条记录可能已经删除了'); return; }
+
+        var name = found.stock.name || '标的';
+        var date = found.date;
+        var selectedDate = store.state.selectedDate;
+        var snapshots = store.takeStock(stockId);
+        if (!snapshots) { util.showToast('删除失败，请重试'); return; }
+
+        store.persist(false);
+
+        var item = rowItemOf(stockId);
+        var card = item ? item.closest('.feed-card') : null;
+
+        collapseOut(item, function () {
+            if (!card) { syncCursor(); return; }
+            var left = card.querySelectorAll('.swipe-item--row').length;
+            if (!left) {
+                if (expandedDate === date) expandedDate = '';
+                collapseOut(card.closest('.swipe-item--card'), function () {
+                    syncCursor();
+                    refreshChrome();
+                    fallbackIfEmpty();
+                });
+                return;
+            }
+            refreshCardHead(card);
+            syncCursor();
+            refreshChrome();
+        });
+
+        undoToast('已删除「' + name + '」', snapshots, date, selectedDate);
+    }
+
+    function deleteDate(date) {
+        var stocks = store.stocksOf(date);
+        if (!stocks.length) { util.showToast('这一天已经没有标的了'); return; }
+
+        var selectedDate = store.state.selectedDate;
+        var snapshots = store.takeBatch(date);
+        if (!snapshots) { util.showToast('删除失败，请重试'); return; }
+
+        store.persist(false);
+        if (expandedDate === date) expandedDate = '';
+
+        collapseOut(cardItemOf(date), function () {
+            syncCursor();
+            refreshChrome();
+            fallbackIfEmpty();
+        });
+
+        undoToast('已删除 ' + date + ' 整组 · ' + snapshots.length + ' 只', snapshots, date, selectedDate);
+    }
+
+    /** 收藏组的删除只摘引用，不动原记录 —— 不给出「整组删除」这种破坏性入口 */
+    function removeFavorite(stockId) {
+        var found = store.locateStock(stockId);
+        if (!found) { util.showToast('这条记录可能已经删除了'); return; }
+        var name = found.stock.name || '标的';
+
+        store.toggleFavorite(stockId);
+        store.persist(false);
+
+        var item = rowItemOf(stockId);
+        collapseOut(item, function () {
+            if (BT.app) BT.app.refreshFavorites();
+        });
+
+        util.showToast('已取消收藏「' + name + '」', {
+            action: {
+                label: '撤销',
+                onPick: function () {
+                    store.toggleFavorite(stockId);
+                    store.persist(false);
+                    if (BT.app) BT.app.refreshFavorites();
+                }
+            }
+        });
+    }
+
+    function handleSwipeAction(item) {
+        if (!item) return;
+        if (item.dataset.swipe === 'date') { deleteDate(item.dataset.date); return; }
+        if (isFavView()) removeFavorite(item.dataset.stock);
+        else deleteStock(item.dataset.stock);
     }
 
     /* ---------------- 分页渲染 ---------------- */
@@ -375,12 +749,14 @@
     }
 
     /* ---------------- 对外接口 ---------------- */
-    /** 从指定日期开始重新渲染（用于切换日期 / 切换分组） */
-    function resetTo(date) {
+    /** 从指定日期开始重新渲染（用于切换日期 / 切换分组 / 撤销后回填） */
+    function resetTo(date, expandDate) {
         disconnectObserver();
         loading = false;
+        drag = null;
+        openItem = null;
 
-        if (store.isFavoritesGroup(store.activeGroupId())) {
+        if (isFavView()) {
             renderFavorites();
             return;
         }
@@ -399,16 +775,20 @@
             }
             hasMore = false;
             cursor = 0;
+            startCursor = 0;
             expandedDate = null;
             return;
         }
 
         var index = dates.indexOf(date);
         cursor = index > 0 ? index : 0;
+        startCursor = cursor;
         hasMore = cursor < dates.length;
 
         // 最新那张默认展开：列表从哪天开始渲染，就默认展开哪天
-        expandedDate = dates[cursor] || '';
+        expandedDate = (expandDate && dates.indexOf(expandDate) >= 0)
+            ? expandDate
+            : (dates[cursor] || '');
 
         appendPage();
     }
@@ -417,12 +797,23 @@
         disconnectObserver();
         loading = false;
         cursor = 0;
+        startCursor = 0;
         hasMore = true;
+        drag = null;
+        openItem = null;
     }
 
     /** 绑定一次事件（事件委托，避免每张卡/每行挂 onclick） */
     function bindEvents() {
         var container = scroller();
+
+        // 拖动刚结束时浏览器还会补一个 click，这里在捕获阶段吃掉它
+        container.addEventListener('click', function (event) {
+            if (!suppressUntil || Date.now() > suppressUntil) { suppressUntil = 0; return; }
+            suppressUntil = 0;
+            event.preventDefault();
+            event.stopPropagation();
+        }, true);
 
         container.addEventListener('click', function (event) {
             var sortBtn = event.target.closest('.fav-sort-btn');
@@ -434,9 +825,15 @@
                 return;
             }
 
-            var badge = event.target.closest('.card-badge');
-            if (badge) {
-                if (BT.stats) BT.stats.openLevel(badge.dataset.level);
+            var action = event.target.closest('.swipe-action');
+            if (action) {
+                handleSwipeAction(action.closest('.swipe-item'));
+                return;
+            }
+
+            // 有打开的左滑项时，第一次点按只负责收起，不触发任何跳转
+            if (openItem) {
+                closeSwipe(openItem);
                 return;
             }
 
@@ -450,7 +847,6 @@
 
         container.addEventListener('keydown', function (event) {
             if (event.key !== 'Enter' && event.key !== ' ') return;
-            if (event.target.closest('.card-badge')) return;
 
             var head = event.target.closest('.card-head');
             if (head) {
@@ -464,6 +860,12 @@
             event.preventDefault();
             BT.drawer.open(row.dataset.stock);
         });
+
+        /* 指针事件挂在 document：手指滑出列表区域（划过 Dock）时也能继续跟手 */
+        container.addEventListener('pointerdown', onPointerDown);
+        document.addEventListener('pointermove', onPointerMove, { passive: false });
+        document.addEventListener('pointerup', endDrag);
+        document.addEventListener('pointercancel', endDrag);
     }
 
     /* ---------------- 定时刷新 ----------------

@@ -172,16 +172,21 @@
     /* 桌面端沿用同一套居中结构，只把离底距离加大 */
     .dock { bottom: 20px; }
 
-    /* 桌面端一行放两张：卡片宽度回到手机上的比例，
-       不会被 1200px 的版心拉成一条又空又长的横条 */
-    .stats-cards {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
-        max-width: 764px;
-    }
-    .stat-card { padding: 16px 20px 17px; gap: 10px; }
-    .stat-num { font-size: 46px; }
+    /* 桌面端版心宽，概览与档位卡都一行放四个；手机上仍然是一行两个。
+       整块与列表同宽居中，右侧不留一条空荡的留白。 */
+    .stats-grid { gap: 12px; max-width: 764px; margin-inline: auto; }
+    .stats-grid--kpi,
+    .stats-grid--levels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .kpi-card { padding: 15px 18px 16px; }
+    .kpi-value { font-size: 28px; }
+    /* 宽度 100% 是必需的：只写 max-width + auto margin 时，
+       flex 的自动外边距会取消拉伸，卡片会缩成内容宽度居中 */
+    .ext-card { width: 100%; max-width: 764px; margin-inline: auto; }
+    .ext-row { height: 46px; }
+    .level-card { padding: 15px 18px 16px; }
+    .level-num { font-size: 36px; }
+    .stats-section-head,
+    .stats-note { max-width: 776px; margin-inline: auto; }
     .stats-sheet-panel {
         left: 50%;
         right: auto;

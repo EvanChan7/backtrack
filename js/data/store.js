@@ -600,6 +600,67 @@
     }
 
     /**
+     * 删除并返回「撤销快照」：位置、原始标的、是否被收藏。
+     * 列表左滑删除给的是即时反馈，误触时必须能一键还原，所以不直接丢掉数据。
+     */
+    function takeStock(stockId) {
+        var found = locateStock(stockId);
+        if (!found) return null;
+
+        var snapshot = {
+            groupId: found.groupId,
+            date: found.date,
+            index: found.index,
+            stock: found.stock,
+            favorite: state.favorites.indexOf(stockId) >= 0
+        };
+        return removeStock(stockId) ? [snapshot] : null;
+    }
+
+    /** 删除一整天（整组）并返回撤销快照数组 */
+    function takeBatch(date, groupId) {
+        var gid = groupId || activeGroupId();
+        var list = stocksOf(date, gid);
+        if (!list.length) return null;
+
+        var snapshots = list.map(function (stock, index) {
+            return {
+                groupId: gid,
+                date: date,
+                index: index,
+                stock: stock,
+                favorite: state.favorites.indexOf(stock.id) >= 0
+            };
+        });
+
+        snapshots.slice().reverse().forEach(function (item) { removeStock(item.stock.id); });
+        return snapshots;
+    }
+
+    /** 按快照把删掉的记录放回去（同一天内按原下标从小到大插，顺序不会乱） */
+    function restoreRemoved(snapshots) {
+        if (!Array.isArray(snapshots) || !snapshots.length) return false;
+
+        snapshots.slice().sort(function (a, b) {
+            if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+            return a.index - b.index;
+        }).forEach(function (item) {
+            if (!groupById(item.groupId) || !item.stock || !item.stock.id) return;
+            if (locateStock(item.stock.id)) return;      // 已经存在就不重复插
+
+            var batch = ensureBatch(item.date, item.groupId);
+            batch.splice(Math.min(item.index, batch.length), 0, item.stock);
+            if (item.favorite && state.favorites.indexOf(item.stock.id) < 0) {
+                state.favorites.push(item.stock.id);
+            }
+            pendingRecords.push({ groupId: item.groupId, date: item.date, stock: item.stock });
+        });
+
+        refreshDates();
+        return true;
+    }
+
+    /**
      * 改推荐日：把标的从旧批次整体挪到新日期批次。
      * track 必须清空 —— 日期一换，原来那串行情就不再对应新的 D0，
      * 留着会被当成「新日期下的收益」展示，那是错的。
@@ -776,6 +837,9 @@
         addStock: addStock,
         locateStock: locateStock,
         removeStock: removeStock,
+        takeStock: takeStock,
+        takeBatch: takeBatch,
+        restoreRemoved: restoreRemoved,
         moveStockToDate: moveStockToDate,
         moveStockToGroup: moveStockToGroup,
         /* 收藏：只存 stockId，展示时回读原标的 */

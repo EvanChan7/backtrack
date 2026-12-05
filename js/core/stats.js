@@ -1,58 +1,71 @@
 /* ============================================================
    core/stats.js — 达标统计（纯函数）
    ------------------------------------------------------------
-   四档口径统一在这里：
-     D3  : D0→D3 收盘累计涨幅 > 5%
-     D5  : D0→D5 收盘累计涨幅 > 10%
-     D10 : D0→D10 收盘累计涨幅 > 15%
-     D15 : D0→D15 收盘累计涨幅 > 20%
+   两族口径，共用「以推荐日 D0 收盘价为基准」这一条规则：
+     正向（up）   : D3 > +5% / D5 > +10% / D10 > +15% / D15 > +20%
+     反向（down） : D3 < -5% / D5 < -10% / D10 < -15% / D15 < -20%
    track 的下标就是 D0/D1/D2…，基准恒为 D0 收盘价。
-   数据不足（还没走到那天 / 那天没有有效收盘）时不算达标，绝不补 0。
+   数据不足（还没走到那天 / 那天没有有效收盘）时既不算达标也不进分母，
+   绝不补 0 冒充「没达标」。
    ============================================================ */
 (function (BT) {
     'use strict';
 
     var quote = BT.quote;
 
-    var LEVELS = [
-        { key: 'D3', day: 3, min: 5, range: 'D0–D3', rule: '收盘累计 > 5%' },
-        { key: 'D5', day: 5, min: 10, range: 'D0–D5', rule: '收盘累计 > 10%' },
-        { key: 'D10', day: 10, min: 15, range: 'D0–D10', rule: '收盘累计 > 15%' },
-        { key: 'D15', day: 15, min: 20, range: 'D0–D15', rule: '收盘累计 > 20%' }
+    var UP_LEVELS = [
+        { id: 'up:D3', key: 'D3', family: 'up', day: 3, threshold: 5, range: 'D0–D3', rule: '收盘 > +5%' },
+        { id: 'up:D5', key: 'D5', family: 'up', day: 5, threshold: 10, range: 'D0–D5', rule: '收盘 > +10%' },
+        { id: 'up:D10', key: 'D10', family: 'up', day: 10, threshold: 15, range: 'D0–D10', rule: '收盘 > +15%' },
+        { id: 'up:D15', key: 'D15', family: 'up', day: 15, threshold: 20, range: 'D0–D15', rule: '收盘 > +20%' }
     ];
 
-    /** D0 收盘价：没有有效价格就无法计算任何档位 */
-    function basePrice(stock) {
-        var track = stock && Array.isArray(stock.track) ? stock.track : [];
-        for (var i = 0; i < track.length; i++) {
-            if (quote.isValidPrice(track[i])) return Number(track[i].price);
-        }
-        return null;
+    var DOWN_LEVELS = [
+        { id: 'down:D3', key: 'D3', family: 'down', day: 3, threshold: -5, range: 'D0–D3', rule: '收盘 < -5%' },
+        { id: 'down:D5', key: 'D5', family: 'down', day: 5, threshold: -10, range: 'D0–D5', rule: '收盘 < -10%' },
+        { id: 'down:D10', key: 'D10', family: 'down', day: 10, threshold: -15, range: 'D0–D10', rule: '收盘 < -15%' },
+        { id: 'down:D15', key: 'D15', family: 'down', day: 15, threshold: -20, range: 'D0–D15', rule: '收盘 < -20%' }
+    ];
+
+    function levelsFor(family) {
+        return family === 'down' ? DOWN_LEVELS : UP_LEVELS;
     }
 
     /** 某只标的在第 day 天（D0 起算）相对 D0 收盘的真实累计涨幅 */
     function gainAt(stock, day) {
-        var base = basePrice(stock);
+        var base = quote.basePrice(stock && stock.track);
         if (!base) return null;
         var track = stock && Array.isArray(stock.track) ? stock.track : [];
         var record = track[day];
         if (!quote.isValidPrice(record)) return null;
-        return (Number(record.price) / base - 1) * 100;
+        return quote.pctFrom(record.price, base);
     }
 
-    /** 一只标的当前满足的全部档位（按 D3→D15 顺序） */
-    function levelsOf(stock) {
+    /** 第 day 天是否有可用的收盘价（决定这只股票进不进该档的分母） */
+    function hasDay(stock, day) {
+        return gainAt(stock, day) !== null;
+    }
+
+    function reached(level, gain) {
+        if (gain === null) return false;
+        return level.family === 'down' ? gain < level.threshold : gain > level.threshold;
+    }
+
+    /** 一只标的当前满足的全部档位（默认只算正向） */
+    function levelsOf(stock, family) {
+        var list = levelsFor(family);
         var result = [];
-        for (var i = 0; i < LEVELS.length; i++) {
-            var level = LEVELS[i];
-            var gain = gainAt(stock, level.day);
-            if (gain !== null && gain > level.min) {
+        for (var i = 0; i < list.length; i++) {
+            var gain = gainAt(stock, list[i].day);
+            if (reached(list[i], gain)) {
                 result.push({
-                    key: level.key,
-                    day: level.day,
-                    min: level.min,
-                    range: level.range,
-                    rule: level.rule,
+                    id: list[i].id,
+                    key: list[i].key,
+                    family: list[i].family,
+                    day: list[i].day,
+                    threshold: list[i].threshold,
+                    range: list[i].range,
+                    rule: list[i].rule,
                     gain: gain
                 });
             }
@@ -75,53 +88,96 @@
         return result;
     }
 
-    /** 四档各自的达标只数 */
-    function countsOf(stocks) {
+    /**
+     * 单档统计：count 达标只数，sample 可统计样本（走到了这一天且有收盘价），
+     * rate 命中率 = count / sample。样本为 0 时 rate 给 null，页面显示「—」。
+     */
+    function tallyOf(stocks, level) {
+        var list = Array.isArray(stocks) ? stocks : [];
+        var count = 0;
+        var sample = 0;
+
+        list.forEach(function (stock) {
+            var gain = gainAt(stock, level.day);
+            if (gain === null) return;
+            sample++;
+            if (reached(level, gain)) count++;
+        });
+
+        return {
+            count: count,
+            sample: sample,
+            rate: sample ? (count / sample) * 100 : null
+        };
+    }
+
+    /** 四档各自的达标只数（正向 / 反向各一份） */
+    function countsOf(stocks, family) {
         var result = {};
-        LEVELS.forEach(function (level) { result[level.key] = 0; });
-        (Array.isArray(stocks) ? stocks : []).forEach(function (stock) {
-            levelsOf(stock).forEach(function (level) { result[level.key]++; });
+        levelsFor(family).forEach(function (level) {
+            result[level.id] = tallyOf(stocks, level).count;
         });
         return result;
     }
 
-    /** 某档位的达标明细；每只都带上它自己满足的全部档位涨幅 */
-    function detailOf(stocks, key) {
-        var level = null;
-        for (var i = 0; i < LEVELS.length; i++) {
-            if (LEVELS[i].key === key) { level = LEVELS[i]; break; }
-        }
-        if (!level) return { level: null, items: [] };
+    function mean(list) {
+        if (!list.length) return null;
+        var sum = 0;
+        for (var i = 0; i < list.length; i++) sum += list[i];
+        return sum / list.length;
+    }
 
-        var items = [];
-        (Array.isArray(stocks) ? stocks : []).forEach(function (entry) {
-            /* 统计页传入 { stock, date }，日期卡片角标只传 stock，两种都能用 */
-            var stock = entry && entry.stock ? entry.stock : entry;
-            var all = levelsOf(stock);
-            var own = null;
-            for (var j = 0; j < all.length; j++) {
-                if (all[j].key === key) { own = all[j]; break; }
-            }
-            if (own) {
-                items.push({
-                    stock: stock,
-                    date: (entry && entry.date) || (stock && stock.recDate) || '',
-                    gain: own.gain,
-                    levels: all
-                });
-            }
+    /**
+     * 组合概览：平均收盘累计 / 胜率 / 平均做T累计 / 平均最大回撤 + 最好最差个股。
+     * 只统计拿到行情的标的，没行情的既不进分子也不进分母。
+     */
+    function summaryOf(stocks) {
+        var list = Array.isArray(stocks) ? stocks : [];
+        var cums = [];
+        var ttrades = [];
+        var draws = [];
+        var winners = 0;
+        var best = null;
+        var worst = null;
+
+        list.forEach(function (stock) {
+            var m = quote.metricsOf(stock);
+            if (m.cumulative === null) return;
+
+            cums.push(m.cumulative);
+            if (m.ttrade !== null) ttrades.push(m.ttrade);
+            if (m.drawdown !== null) draws.push(m.drawdown);
+            if (m.cumulative > 0) winners++;
+
+            if (!best || m.cumulative > best.gain) best = { stock: stock, gain: m.cumulative };
+            if (!worst || m.cumulative < worst.gain) worst = { stock: stock, gain: m.cumulative };
         });
 
-        return { level: level, items: items };
+        return {
+            total: list.length,
+            tracked: cums.length,
+            avgCumulative: mean(cums),
+            avgTTrade: mean(ttrades),
+            avgDrawdown: mean(draws),
+            winRate: cums.length ? (winners / cums.length) * 100 : null,
+            winners: winners,
+            losers: cums.length - winners,
+            best: best,
+            worst: worst
+        };
     }
 
     BT.statsCore = {
-        LEVELS: LEVELS,
-        basePrice: basePrice,
+        UP_LEVELS: UP_LEVELS,
+        DOWN_LEVELS: DOWN_LEVELS,
+        get LEVELS() { return UP_LEVELS; },
+        levelsFor: levelsFor,
         gainAt: gainAt,
+        hasDay: hasDay,
         levelsOf: levelsOf,
         badgesOf: badgesOf,
+        tallyOf: tallyOf,
         countsOf: countsOf,
-        detailOf: detailOf
+        summaryOf: summaryOf
     };
 })(window.BT);

@@ -1,8 +1,15 @@
 /* ============================================================
-   views/stats.js — 达标统计视图 + 达标明细面板
+   views/stats.js — 达标统计视图
    ------------------------------------------------------------
-   统计当前分组全部标的在 D3 / D5 / D10 / D15 的收盘累计达标数；
-   点卡片展开该档位的完整股票清单。计算全部来自 core/stats.js。
+   三块内容，全部围绕「推荐日 D0 收盘价」这一个基准：
+     1. 概览：平均收盘累计 / 胜率 / 平均做T累计 / 平均最大回撤
+     2. 极值：当前分组里最好与最差的那只
+     3. 正向达标（D3/D5/D10/D15 涨过 5/10/15/20%）与
+        反向达标（D3/D5/D10/D15 跌过 5/10/15/20%），一行两张卡片
+   计算全部来自 core/stats.js，口径与详情页共用 core/quote.js。
+
+   档位卡只读不点：点开一档弹出「达标明细」的面板已经去掉 ——
+   统计页回答「哪一档有几只」，具体是谁，列表里已经用标签标出来了。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -11,14 +18,6 @@
     var quote = BT.quote;
     var store = BT.store;
     var core = BT.statsCore;
-
-    var sheet = null;
-    var listEl = null;
-    var titleEl = null;
-    var subEl = null;
-    var bound = false;
-    var opened = false;
-    var hideTimer = null;
 
     function container() { return util.el('appContent'); }
 
@@ -29,157 +28,139 @@
         });
     }
 
-    function cardHtml(level, count) {
-        return '<button class="stat-card' + (count ? '' : ' is-zero') + '" type="button"'
-            + ' data-level="' + util.escapeHTML(level.key) + '"'
-            + ' aria-label="查看 ' + util.escapeHTML(level.key) + ' 达标的 ' + count + ' 只股票">'
-            /* 刊头一行：档位 + 口径说明 + 箭头，说明跟档位同一条基线，
-               把整张卡的高度压到「一行小字 + 一个大数字」，中间不再留空band。 */
-            + '<span class="stat-card-head">'
-            + '<span class="stat-kicker">' + util.escapeHTML(level.key) + '</span>'
-            + '<span class="stat-rule">' + util.escapeHTML(level.range + ' ' + level.rule) + '</span>'
-            + '<svg class="icon stat-arrow" aria-hidden="true"><use href="#i-chevron-right"></use></svg>'
+    /* ---------------- 概览格 ---------------- */
+    function kpiHtml(label, value, sub, tone) {
+        return '<div class="kpi-card">'
+            + '<span class="kpi-label">' + label + '</span>'
+            + '<span class="kpi-value ' + tone + '">' + value + '</span>'
+            + '<span class="kpi-sub">' + sub + '</span>'
+            + '</div>';
+    }
+
+    function overviewHtml(summary) {
+        var rate = summary.winRate === null ? util.NO_DATA : Math.round(summary.winRate) + '%';
+
+        return '<section class="stats-section">'
+            + '<header class="stats-section-head">'
+            + '<h3 class="stats-section-title">组合概览</h3>'
+            + '<span class="stats-section-desc">以建仓成本为基准</span>'
+            + '<span class="stats-section-count">' + summary.tracked + ' / ' + summary.total + ' 只有行情</span>'
+            + '</header>'
+            + '<div class="stats-grid stats-grid--kpi">'
+            + kpiHtml('平均累计', util.formatPercent(summary.avgCumulative),
+                '已同步行情的等权平均', quote.trendClass(summary.avgCumulative))
+            + kpiHtml('胜率', rate,
+                summary.winners + ' 盈 · ' + summary.losers + ' 亏', 'neutral')
+            + kpiHtml('平均做T累计', util.formatPercent(summary.avgTTrade),
+                '每天顶卖尾盘接回 · 复利', quote.trendClass(summary.avgTTrade))
+            + kpiHtml('平均最大回撤', util.formatPercent(summary.avgDrawdown),
+                '持有期最低点的平均', quote.trendClass(summary.avgDrawdown))
+            + '</div>'
+            + extHtml(summary)
+            + '</section>';
+    }
+
+    /* ---------------- 极值：最好 / 最差 ---------------- */
+    function extRow(tag, item) {
+        return '<div class="ext-row">'
+            + '<span class="ext-tag">' + tag + '</span>'
+            + '<span class="ext-name">' + util.escapeHTML(item.stock.name || '未命名标的') + '</span>'
+            + '<span class="ext-val ' + quote.trendClass(item.gain) + '">' + util.formatPercent(item.gain) + '</span>'
+            + '</div>';
+    }
+
+    function extHtml(summary) {
+        if (!summary.best) return '';
+        var rows = summary.tracked > 1
+            ? extRow('最佳', summary.best) + extRow('最差', summary.worst)
+            : extRow('最佳', summary.best);
+        return '<div class="ext-card">' + rows + '</div>';
+    }
+
+    /* ---------------- 档位卡 ----------------
+       一张卡只有三级信息：档位 + 门槛（小字）→ 只数（大数字）→ 命中条。
+       右侧百分比 = 达标只数 / 已走到该天数的样本，分母不包含「还没到那天」的标的。
+       用 div 而不是 button：这一格没有任何可点的地方，不该给出可点的暗示。 */
+    function cardHtml(level, tally) {
+        var rate = tally.rate;
+        var width = rate === null ? 0 : Math.max(rate > 0 ? 1.5 : 0, Math.min(100, rate));
+        var rateText = rate === null ? util.NO_DATA : Math.round(rate) + '%';
+
+        return '<div class="level-card is-' + level.family + (tally.count ? '' : ' is-zero') + '">'
+            + '<span class="level-head">'
+            + '<span class="level-key">' + util.escapeHTML(level.key) + '</span>'
+            + '<span class="level-rule">' + util.escapeHTML(level.rule) + '</span>'
             + '</span>'
-            + '<span class="stat-figure">'
-            /* 单位写进同一个行盒里（不是并列 flex 项）：
-               数字和「只」自动共用一条基线，不同字体族也不会错位。 */
-            + '<span class="stat-num">' + count + '<span class="stat-unit">只</span></span>'
+            + '<span class="level-figure">'
+            /* 只数与单位同处一个行盒，基线才咬得住（不同字体族也不飘） */
+            + '<span class="level-num">' + tally.count + '<span class="level-unit">只</span></span>'
+            + '<span class="level-rate">' + rateText + '</span>'
             + '</span>'
-            + '</button>';
+            + '<span class="level-bar"><span class="level-bar-fill" style="width:' + width.toFixed(1) + '%"></span></span>'
+            + '</div>';
+    }
+
+    function sectionHtml(family, stocks) {
+        var levels = core.levelsFor(family);
+        var down = family === 'down';
+
+        return '<section class="stats-section">'
+            + '<header class="stats-section-head">'
+            + '<span class="stats-dot' + (down ? ' is-down' : '') + '" aria-hidden="true"></span>'
+            + '<h3 class="stats-section-title">' + (down ? '反向达标' : '正向达标') + '</h3>'
+            + '<span class="stats-section-desc">' + (down ? '收盘跌幅超过门槛' : '收盘涨幅超过门槛') + '</span>'
+            + '</header>'
+            + '<div class="stats-grid stats-grid--levels">'
+            + levels.map(function (level) {
+                return cardHtml(level, core.tallyOf(stocks, level));
+            }).join('')
+            + '</div>'
+            + '</section>';
     }
 
     function render() {
         var items = allStocks();
         var stocks = items.map(function (item) { return item.stock; });
-        var counts = core.countsOf(stocks);
         var group = store.activeGroup();
         var groupName = group ? group.name : '当前分组';
 
-        container().innerHTML =
-            '<div class="stats-view">'
-            + '<header class="view-head">'
+        var head = '<header class="view-head">'
             + '<p class="view-eyebrow">当前分组 · ' + util.escapeHTML(groupName) + '</p>'
             + '<div class="view-title-row">'
             + '<h2 class="view-title">达标统计</h2>'
             + '<span class="view-count">' + items.length
             + '<span class="view-count-unit">只</span></span>'
             + '</div>'
-            + '</header>'
-            + '<div class="stats-cards">'
-            + core.LEVELS.map(function (level) { return cardHtml(level, counts[level.key]); }).join('')
-            + '</div>'
-            + '<p class="stats-note">以推荐日（D0）收盘价为基准；只有走到对应天数且真实收盘涨幅超过门槛的股票才会计入。</p>'
+            + '</header>';
+
+        if (!items.length) {
+            container().innerHTML = '<div class="stats-view">' + head
+                + '<div class="empty-card fav-empty">'
+                + '<div class="empty-title">「' + util.escapeHTML(groupName) + '」还没有可以统计的标的</div>'
+                + '<div class="empty-desc">录入推荐并同步行情后，这里会按 D3 / D5 / D10 / D15 统计涨跌达标情况</div>'
+                + '</div>'
+                + '</div>';
+            return;
+        }
+
+        container().innerHTML = '<div class="stats-view">'
+            + head
+            + overviewHtml(core.summaryOf(stocks))
+            + sectionHtml('up', stocks)
+            + sectionHtml('down', stocks)
+            + '<p class="stats-note">以推荐日（D0）收盘价为基准，只有走到对应天数且有真实收盘价的股票才进分母；'
+            + '右侧百分比是该档达标只数占样本的比例。正向看涨过门槛，反向看跌过门槛。'
+            + '「做T累计」假设每天在最高价卖出、次日开盘接回（最后一天收盘接回）并复利滚动，不计手续费与滑点，是理论上限。</p>'
             + '</div>';
     }
 
-    function teardown() { close(); }
+    function teardown() { /* 视图外的浮层已全部移除，这里没有需要收尾的东西 */ }
 
-    /* ---------------- 达标明细面板 ---------------- */
-    function ensureSheet() {
-        if (sheet) return;
-        sheet = document.createElement('div');
-        sheet.className = 'stats-sheet';
-        sheet.id = 'statsSheet';
-        sheet.hidden = true;
-        sheet.innerHTML =
-            '<div class="stats-sheet-mask"></div>'
-            + '<div class="stats-sheet-panel" role="dialog" aria-modal="true" aria-label="达标股票明细">'
-            + '<div class="stats-sheet-head">'
-            + '<div class="stats-sheet-heading">'
-            + '<div class="stats-sheet-title"></div>'
-            + '<div class="stats-sheet-sub"></div>'
-            + '</div>'
-            + '<button class="stats-sheet-close" type="button" aria-label="关闭明细">'
-            + '<svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>'
-            + '</div>'
-            + '<div class="stats-sheet-list"></div>'
-            + '</div>';
-        document.body.appendChild(sheet);
-
-        titleEl = sheet.querySelector('.stats-sheet-title');
-        subEl = sheet.querySelector('.stats-sheet-sub');
-        listEl = sheet.querySelector('.stats-sheet-list');
-
-        sheet.querySelector('.stats-sheet-mask').addEventListener('click', close);
-        sheet.querySelector('.stats-sheet-close').addEventListener('click', close);
-    }
-
-    function levelChipHtml(level, current) {
-        return '<span class="stat-chip' + (current ? ' is-current' : '') + '">'
-            + '<span class="stat-chip-key">' + util.escapeHTML(level.key) + '</span>'
-            + '<span class="stat-chip-val ' + util.escapeHTML(quote.trendClass(level.gain)) + '">'
-            + util.formatPercent(level.gain) + '</span>'
-            + '</span>';
-    }
-
-    function rowHtml(item, key) {
-        var stock = item.stock;
-        return '<div class="stat-detail-row">'
-            + '<div class="stat-detail-main">'
-            + '<div class="stat-detail-name">' + util.escapeHTML(stock.name || '未命名标的') + '</div>'
-            + '<div class="stat-detail-meta">' + util.escapeHTML(stock.code || '--')
-            + ' · 推荐 ' + util.escapeHTML(item.date) + '</div>'
-            + '</div>'
-            + '<div class="stat-detail-gain ' + util.escapeHTML(quote.trendClass(item.gain)) + '">'
-            + util.formatPercent(item.gain) + '</div>'
-            + '<div class="stat-chips">'
-            + item.levels.map(function (level) { return levelChipHtml(level, level.key === key); }).join('')
-            + '</div>'
-            + '</div>';
-    }
-
-    function openLevel(key) {
-        ensureSheet();
-        var detail = core.detailOf(allStocks(), key);
-        if (!detail.level) return;
-
-        titleEl.textContent = detail.level.key + ' 达标股票';
-        subEl.textContent = detail.level.range + ' ' + detail.level.rule + ' · 共 ' + detail.items.length + ' 只';
-
-        listEl.innerHTML = detail.items.length
-            ? detail.items.map(function (item) { return rowHtml(item, key); }).join('')
-            : '<div class="stats-empty">还没有股票达到这一档。</div>';
-
-        clearTimeout(hideTimer);
-        sheet.hidden = false;
-        opened = true;
-        requestAnimationFrame(function () {
-            if (opened) sheet.classList.add('active');
-        });
-    }
-
-    function close() {
-        if (!sheet || !opened) return;
-        opened = false;
-        sheet.classList.remove('active');
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(function () {
-            if (!opened) sheet.hidden = true;
-        }, 320);
-    }
-
-    function isOpen() { return !!opened; }
-
-    function bindEvents() {
-        if (bound) return;
-        bound = true;
-
-        container().addEventListener('click', function (event) {
-            var card = event.target.closest('.stat-card');
-            if (card) openLevel(card.dataset.level);
-        });
-
-        document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape' && opened) close();
-        });
-    }
+    function bindEvents() { /* 档位卡不再可点，统计页没有需要单独绑的事件 */ }
 
     BT.stats = {
         render: render,
         teardown: teardown,
-        openLevel: openLevel,
-        close: close,
-        isOpen: isOpen,
         bindEvents: bindEvents
     };
 })(window.BT);

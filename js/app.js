@@ -88,7 +88,9 @@
             BT.stats.render();
         } else {
             BT.stats.teardown();
-            BT.feed.resetTo(store.state.selectedDate);
+            /* expandDate：撤销删除后把原来展开的那张卡重新展开，
+               否则重组列表时会默认展开最新一天，用户会丢失上下文 */
+            BT.feed.resetTo(store.state.selectedDate, options.expandDate);
         }
         updateBackToLatest();
 
@@ -122,11 +124,11 @@
 
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') return;
-            // 浮层按层级从高到低关闭：分组菜单 → 明细 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
+            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
             if (BT.groups.isOpen()) { BT.groups.close(); return; }
-            if (BT.stats.isOpen()) { BT.stats.close(); return; }
             if (BT.actionSheet.isOpen()) { BT.actionSheet.close(); return; }
             if (BT.dateWheel.isOpen()) { BT.dateWheel.close(); return; }
+            BT.importShot.close();
             BT.calendar.close();
             BT.drawer.close();
             BT.addStock.close();
@@ -175,6 +177,7 @@
         BT.calendar.bindEvents();
         BT.drawer.bindEvents();
         BT.addStock.bindEvents();
+        BT.importShot.bindEvents();
         BT.sidebar.bindEvents();
         BT.groups.bindEvents();
         BT.feed.bindEvents();

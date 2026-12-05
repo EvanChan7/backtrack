@@ -317,6 +317,34 @@
     height: 13px;
 }
 
+/* 导出：和「新建分组」同一行高、同一个左侧图标位，
+   但用次级色 + 上方一道发丝线，把「管理分组」和「拿走数据」分成两组动作 */
+.grp-export {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 48px;
+    padding: 0 8px 0 36px;
+    margin-top: 6px;
+    border-top: 1px solid var(--hairline);
+    border-radius: 16px;
+    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.grp-export:active { background: rgba(255, 255, 255, .06); color: var(--text-primary); }
+.grp-export .icon {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+}
+
 .grp-confirm {
     margin-top: 4px;
     padding: 12px 14px;
@@ -438,7 +466,7 @@
 }
 
 /* ================= 批次流（每张卡片 = 一个推荐日） ================= */
-#feedList { display: flex; flex-direction: column; gap: 10px; }
+#feedList { display: flex; flex-direction: column; gap: var(--card-gap); }
 
 .feed-card {
     overflow: hidden;
@@ -448,29 +476,42 @@
 
 /* 达标角标：不再是浮在卡头上方的一排胶囊，
    而是收进日期下方的小票据行，和「N 只」同一条基线。 */
+/* 卡头角标：同一张卡里可能同时亮 2–4 个档位，横向位置根本不够，
+   所以允许彼此压住一部分 —— 每个标签带一圈同底色的描边环，
+   叠在一起也是「一节一节」的，不会糊成一片。 */
 .card-badges {
     display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
     min-width: 0;
 }
 .card-badge {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     height: 16px;
-    padding: 0 5px;
+    padding: 0 4.5px;
     border-radius: 5px;
-    background: rgba(255, 69, 58, .14);
-    color: #FF6B60;
+    /* 环用 box-shadow 而不是 outline：outline 不跟随圆角，方角会露出来 */
+    box-shadow: 0 0 0 2.5px var(--bg-surface);
+    background: var(--lv-d3-bg);
+    color: var(--lv-d3);
     font-family: var(--font-num-sm);
     font-size: 9.5px;
     font-weight: 500;
     letter-spacing: .06em;
     line-height: 1;
-    transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
-.card-badge:active { background: rgba(255, 69, 58, .28); transform: scale(.94); }
+.card-badge + .card-badge { margin-left: -4px; }
+
+/* 四档四色（正向）。反向不出现标签，配色只给统计卡的家族色用 */
+.card-badge.lv-D3,
+.row-badge.lv-D3 { background: var(--lv-d3-bg); color: var(--lv-d3); }
+.card-badge.lv-D5,
+.row-badge.lv-D5 { background: var(--lv-d5-bg); color: var(--lv-d5); }
+.card-badge.lv-D10,
+.row-badge.lv-D10 { background: var(--lv-d10-bg); color: var(--lv-d10); }
+.card-badge.lv-D15,
+.row-badge.lv-D15 { background: var(--lv-d15-bg); color: var(--lv-d15); }
 
 /* 卡头：左「日期大字 + 只数/角标小字」，右「整卡今日/累计」。
    日期用 300 字重的展示数字，和 10.5px 的小字一起构成第一层大小对比。 */
@@ -568,6 +609,79 @@
 }
 .card-body-inner { min-height: 0; overflow: hidden; }
 
+/* ================= 左滑删除 =================
+   结构：.swipe-item（卡片底色）
+            > .swipe-action（圆形按钮，绝对定位在右侧，被内容压住）
+            > .swipe-content（内容层，负责位移）
+   位移一律由 JS 写 transform；打开态交给 .is-open，收尾动画才能和手势终点对齐。
+   纵向滚动不归手势管（touch-action: pan-y），列表该滑还是滑。
+
+   为什么不再是「红色色块」：整条红底会被 .swipe-item 的圆角裁一刀，
+   卡片弧角处露出一小片红边（尤其展开/收起切换的瞬间）。改成浮在卡片上的
+   圆形按钮后，红色只出现在按钮自己的 46px 圆里，再怎么滑都不会有红角。 */
+.swipe-item {
+    position: relative;
+    border-radius: var(--radius-card);
+    overflow: hidden;
+    background: var(--bg-surface);
+}
+.swipe-item--row { border-radius: 0; }
+.swipe-content {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    background: var(--bg-surface);
+    /* 整块左移，露出右侧 --swipe-w 的动作区。
+       不做「收窄宽度」：宽度一变，行内的网格要重新分配列宽，
+       日期、代码、涨跌幅会挤成一坨、字号像被压扁。整块平移时
+       内容只是被卡片边缘裁掉左边一小截 —— 这是 iOS 原生列表的做法。 */
+    transition: transform .28s var(--ease);
+    touch-action: pan-y;
+}
+.swipe-item.is-open > .swipe-content {
+    transform: translate3d(calc(-1 * var(--swipe-w)), 0, 0);
+}
+.swipe-item.is-dragging > .swipe-content { transition: none; }
+
+.swipe-action {
+    position: absolute;
+    /* 按钮在动作区里水平居中：(72 - 46) / 2 = 13px */
+    right: calc((var(--swipe-w) - var(--swipe-btn)) / 2);
+    top: 50%;
+    z-index: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--swipe-btn);
+    height: var(--swipe-btn);
+    padding: 0;
+    border-radius: 50%;
+    background: var(--danger);
+    color: #FFFFFF;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-50%) scale(.5);
+    /* 回弹曲线：手指松开时按钮「弹」出来，比线性放大更像原生动效 */
+    transition: opacity .16s var(--ease),
+                transform .32s cubic-bezier(.34, 1.56, .64, 1),
+                background-color var(--dur) var(--ease);
+}
+.swipe-item.is-open > .swipe-action {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(-50%) scale(1);
+}
+.swipe-action .icon { width: 19px; height: 19px; }
+.swipe-item.is-open > .swipe-action:active {
+    background: var(--danger-press);
+    transform: translateY(-50%) scale(.9);
+}
+
+/* 删除后的塌陷动画：先钉住高度再收到 0，下面的内容才不会瞬间弹上来 */
+.swipe-item.is-removing {
+    transition: height .24s var(--ease), opacity .16s var(--ease);
+}
+
 /* 个股行 */
 .stock-row {
     display: grid;
@@ -580,11 +694,47 @@
     cursor: pointer;
     transition: background .15s var(--ease);
 }
+.swipe-item--row:last-child .stock-row { border-bottom: 0; }
 .stock-row:last-child { border-bottom: 0; }
 .stock-row:active { background: rgba(255, 255, 255, .04); }
 
 .stock-info { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+/* 名称 + 达标标识同一行：名称可截断，标识永不被挤掉 */
+.stock-title-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+/* 行内角标：名字先占位、角标往左压一点盖住名字尾巴，
+   宁可标签压住半个字，也不要出现「移远…」这种半截名字。 */
+.row-badges {
+    display: inline-flex;
+    flex: none;
+    /* 负边距把「名字被挤成移远…」的临界点往后推，但不能压到看不出缝：
+       配合 .stock-title-row 的 5px 间距，净剩 3px + 一圈描边 */
+    margin-left: -2px;
+}
+.row-badge {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 15px;
+    padding: 0 3.5px;
+    border-radius: 4.5px;
+    box-shadow: 0 0 0 2px var(--bg-surface);
+    background: var(--lv-d3-bg);
+    color: var(--lv-d3);
+    font-family: var(--font-num-sm);
+    font-size: 9px;
+    font-weight: 500;
+    letter-spacing: .04em;
+    line-height: 1;
+}
+.row-badge + .row-badge { margin-left: -3.5px; }
 .stock-name {
+    min-width: 0;
     overflow: hidden;
     color: var(--text-primary);
     font-size: 15px;
@@ -701,7 +851,7 @@
 .fav-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--card-gap);
 }
 .fav-card.stock-row {
     min-height: 76px;
@@ -716,96 +866,232 @@
 .fav-empty { margin-top: 0; }
 
 /* ================= 达标统计 =================
-   每张卡是一组「刊头式」数据：上面一行是档位 D3 与口径说明的小字，
-   下面一行是 42px / 300 字重的只数。只有「小字 / 大数字」两级，
-   中间不再用中等字号把卡片填满，也没有悬空的空白带。 */
+   信息密度靠「一行两个」的网格撑起来：
+     · 概览四格：平均累计 / 胜率 / 平均做T累计 / 平均最大回撤
+     · 极值卡：最好与最差的那只
+     · 正向达标 ×4、反向达标 ×4
+   每张档位卡只有三级：档位（11.5）/ 数字（32 · 300）/ 命中条（3px），
+   中间不留空带，两个卡片并排也不会互相抢。 */
 .stats-view {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 22px;
 }
-.stats-cards { display: flex; flex-direction: column; gap: 10px; }
-.stat-card {
+.stats-section {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+}
+.stats-section-head {
+    display: flex;
+    align-items: center;
     gap: 7px;
-    width: 100%;
-    padding: 14px 18px 15px;
+    padding: 0 4px;
+    min-width: 0;
+}
+.stats-dot {
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--color-up);
+}
+.stats-dot.is-down { background: var(--color-down); }
+.stats-section-title {
+    flex: none;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -.01em;
+}
+.stats-section-desc {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    letter-spacing: .01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.stats-section-count {
+    flex: none;
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-family: var(--font-num-sm);
+    font-size: 11px;
+    letter-spacing: .02em;
+}
+
+/* 一行两个：档位多、每格信息少，竖排会把页面拉成一条长廊。
+   卡片之间同样只隔 4px，和列表保持同一种「铺满」的手感。 */
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--card-gap);
+}
+
+/* ---------------- 概览格 ---------------- */
+.kpi-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    padding: 13px 14px 14px;
+    border-radius: var(--radius-card);
+    background: var(--bg-surface);
+}
+.kpi-label {
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: .08em;
+}
+.kpi-value {
+    overflow: hidden;
+    font-family: var(--font-num);
+    font-size: 26px;
+    font-weight: 300;
+    line-height: 1.04;
+    letter-spacing: -.035em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.kpi-value.neutral { color: var(--text-primary); }
+.kpi-sub {
+    overflow: hidden;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    line-height: 1.3;
+    letter-spacing: .01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------------- 极值卡：最好 / 最差各一行 ---------------- */
+.ext-card {
+    padding: 2px 14px;
+    border-radius: var(--radius-card);
+    background: var(--bg-surface);
+}
+.ext-row {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    height: 43px;
+}
+.ext-row + .ext-row { border-top: 1px solid var(--hairline); }
+.ext-tag {
+    flex: none;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    letter-spacing: .06em;
+}
+.ext-name {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 450;
+    letter-spacing: -.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ext-val {
+    flex: none;
+    font-family: var(--font-num-sm);
+    font-size: 14px;
+    letter-spacing: -.02em;
+}
+
+/* ---------------- 档位卡 ---------------- */
+.level-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 13px 14px 14px;
     border-radius: var(--radius-card);
     background: var(--bg-surface);
     text-align: left;
-    transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
-.stat-card:hover { background: #242426; }
-.stat-card:active { background: #2C2C2F; transform: scale(.985); }
-.stat-card-head {
+.level-head {
     display: flex;
-    align-items: baseline;
-    gap: 9px;
-    width: 100%;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
 }
-.stat-kicker {
+.level-key {
     flex: none;
-    width: 31px;
     color: var(--text-primary);
     font-family: var(--font-ui);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
     line-height: 1;
-    letter-spacing: .14em;
+    letter-spacing: .1em;
 }
-.stat-arrow {
-    width: 14px;
-    height: 14px;
-    flex: none;
-    margin-left: auto;
-    color: #636369;
-    transition: transform var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-.stat-card:hover .stat-arrow { color: var(--text-secondary); transform: translateX(2px); }
-.stat-card-body {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 12px;
-}
-.stat-rule {
+.level-rule {
     min-width: 0;
     overflow: hidden;
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 1.3;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    line-height: 1.2;
     letter-spacing: .01em;
-    white-space: nowrap;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
-.stat-figure {
-    display: block;
-    flex: none;
+.level-figure {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+.level-num {
     color: var(--color-up);
-}
-.stat-num {
-    display: block;
     font-family: var(--font-num);
-    font-size: var(--fs-stat);
+    font-size: 32px;
     font-weight: 300;
-    line-height: .88;
+    line-height: .9;
     letter-spacing: var(--tracking-display);
     font-variant-numeric: tabular-nums;
 }
-/* 单位跟数字同处一个行盒：字号缩小、颜色退后，但基线永远咬在数字上 */
-.stat-unit {
-    margin-left: 3px;
+.level-unit {
+    margin-left: 2px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 10.5px;
     font-weight: 400;
-    letter-spacing: .04em;
+    letter-spacing: .02em;
 }
-/* 0 只不用涨红抢注意力：整组退成中性灰，视觉上自动沉底 */
-.stat-card.is-zero .stat-figure { color: var(--text-tertiary); }
-.stat-card.is-zero .stat-rule { color: var(--text-tertiary); }
+.level-rate {
+    flex: none;
+    color: var(--text-tertiary);
+    font-family: var(--font-num-sm);
+    font-size: 11px;
+    letter-spacing: .01em;
+}
+.level-bar {
+    display: block;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, .07);
+    overflow: hidden;
+}
+.level-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--color-up);
+    transition: width .42s var(--ease-out);
+}
+/* 反向：亏损也是「跌」，用绿；0 只整格退成中性灰，不抢注意力 */
+.level-card.is-down .level-num { color: var(--color-down); }
+.level-card.is-down .level-bar-fill { background: var(--color-down); }
+.level-card.is-zero .level-num { color: var(--text-tertiary); }
+.level-card.is-zero .level-rate { color: #5E5E63; }
+
 .stats-note {
     padding: 0 6px;
     color: var(--text-tertiary);
@@ -834,6 +1120,35 @@
     line-height: 1.4;
     text-align: center;
 }
+/* 带动作的 toast（左滑删除后的「撤销」）：文字左、动作右，
+   整条要能点，所以宿主节点把 pointer-events 打开 */
+.toast-host.has-action { pointer-events: auto; }
+.toast-message--action {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 7px 7px 16px;
+    text-align: left;
+}
+.toast-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.toast-action {
+    flex: none;
+    padding: 7px 14px;
+    border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, .1);
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0;
+    transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.toast-action:hover { background: rgba(255, 255, 255, .16); }
+.toast-action:active { background: rgba(255, 255, 255, .22); transform: scale(.96); }
 /* 底部面板 / 滚轮打开时由 JS 把 toast 抬到面板正上方（见 utils.showToast），
    否则它会正好压在面板的选项上（删除确认那种场景会把文字挡死） */
 
@@ -866,8 +1181,13 @@
     }
     .card-date { font-size: 20px; }
     .card-perf .perf-val { font-size: 14.5px; }
-    .stat-card { padding: 13px 14px 14px; gap: 13px; }
-    .stat-rule { font-size: 11.5px; }
+    :root { --swipe-w: 58px; --swipe-btn: 42px; }
+    .kpi-card { padding: 12px 12px 13px; gap: 6px; }
+    .kpi-value { font-size: 23px; }
+    .level-card { padding: 12px 12px 13px; gap: 9px; }
+    .level-num { font-size: 28px; }
+    .level-rule { font-size: 10px; }
+    .stats-grid { gap: 8px; }
     .stock-row {
         grid-template-columns: minmax(0, .92fr) minmax(0, 1.48fr);
         gap: 8px;
@@ -885,6 +1205,10 @@
     .stock-name { font-size: 14.5px; }
     /* 320 下横向紧：字号再收一档，靠列宽比例把「代码 · 追踪 N 天」整段保住 */
     .stock-meta { font-size: 9.5px; letter-spacing: 0; }
+    /* 达标标识也收一档，把宽度让给股票名（四字名在 320 上才不会被截成「宁德…」） */
+    .stock-title-row { gap: 4px; }
+    .row-badges { margin-left: -2px; }
+    .row-badge { height: 14px; padding: 0 3px; font-size: 8.5px; }
     .mini-chart { height: 44px; }
 }
 

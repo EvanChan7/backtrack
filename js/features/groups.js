@@ -94,7 +94,12 @@
                 + '</div>';
         }
         return '<button class="grp-new" type="button" data-act="new">'
-            + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建分组</button>';
+            + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建分组</button>'
+            /* 导出：把全部分组的数据倒成一份 Markdown，分享到微信或存到本地，
+               直接丢给 AI 做「哪个指标更好」的横向分析 */
+            + '<button class="grp-export" type="button" data-act="export">'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>'
+            + '导出全部数据</button>';
     }
 
     function build() {
@@ -215,6 +220,13 @@
             var gid = rowEl ? rowEl.dataset.gid : '';
 
             if (act === 'new') { edit = { kind: 'create', id: '' }; focusInput = true; rebuild(); return; }
+            if (act === 'export') {
+                /* 同步触发：系统分享面板必须在用户手势的同一个任务里弹出，
+                   中间夹一个 setTimeout 会丢掉手势，iOS 会直接拒绝分享 */
+                setOpen(false);
+                if (BT.exporter) BT.exporter.run();
+                return;
+            }
             if (act === 'rename') { edit = { kind: 'rename', id: gid }; focusInput = true; rebuild(); return; }
             if (act === 'remove') { confirmId = gid; rebuild(); return; }
             if (act === 'del-cancel') { confirmId = ''; rebuild(); return; }

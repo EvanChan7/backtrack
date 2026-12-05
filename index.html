@@ -54,6 +54,8 @@
   js/features/calendar.js    日期选择器
   js/features/drawer.js      个股详情
   js/features/add-stock.js   录入推荐
+  js/features/import-shot.js 从截图批量识别代码（OCR → 批量入组）
+  js/features/export.js      导出全部数据（Markdown，分享到微信 / 存本地）
   js/app.js                  编排层（启动、渲染、全局交互）
 
   说明：全部使用传统 <script> 而非 ES Module，
@@ -95,6 +97,12 @@
         <path fill="currentColor" d="M824.064 253.866667a42.666667 42.666667 0 0 0-60.373333-60.330667l-290.389334 290.389333-18.133333 78.464 78.464-18.090666 290.432-290.432zM703.36 133.12a128 128 0 1 1 181.034667 181.034667L593.92 604.586667a85.333333 85.333333 0 0 1-41.130667 22.784l-78.464 18.133333A85.333333 85.333333 0 0 1 372.053333 543.146667l18.090667-78.421334a85.333333 85.333333 0 0 1 22.784-41.173333l290.432-290.432zM554.666667 170.666667a42.666667 42.666667 0 0 0-42.666667-42.666667H298.666667a170.666667 170.666667 0 0 0-170.666667 170.666667v341.333333a42.666667 42.666667 0 1 0 85.333333 0V298.666667a85.333333 85.333333 0 0 1 85.333334-85.333334h213.333333a42.666667 42.666667 0 0 0 42.666667-42.666666zM225.92 770.261333l0.128-0.085333c15.061333 24.32 41.941333 40.490667 72.618667 40.490667h426.666666a85.333333 85.333333 0 0 0 85.333334-85.333334v-213.333333a42.666667 42.666667 0 1 1 85.333333 0v213.333333a170.666667 170.666667 0 0 1-170.666667 170.666667H298.666667a170.581333 170.581333 0 0 1-149.034667-87.466667l-0.085333-0.128a42.666667 42.666667 0 0 1 76.373333-38.186666z"/>
     </symbol>
 
+    <!-- 删除（左滑动作区） -->
+    <symbol id="i-trash" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"
+              d="M4.5 6.5h15M9.5 6.5V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7M6.8 6.5l.8 12.2a1.6 1.6 0 0 0 1.6 1.5h5.6a1.6 1.6 0 0 0 1.6-1.5l.8-12.2M10.2 10.4v6.2M13.8 10.4v6.2"/>
+    </symbol>
+
     <symbol id="i-chevron-left" viewBox="0 0 24 24">
         <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/>
     </symbol>
@@ -132,6 +140,19 @@
         <rect x="4" y="12" width="4.6" height="8.2" rx="2.3" fill="currentColor"/>
         <rect x="9.7" y="7.2" width="4.6" height="13" rx="2.3" fill="currentColor" opacity=".74"/>
         <rect x="15.4" y="4" width="4.6" height="16.2" rx="2.3" fill="currentColor" opacity=".5"/>
+    </symbol>
+
+    <!-- 截图识别（相机：和电商「拍照搜同款」同一个语义） -->
+    <symbol id="i-scan" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+              d="M4.3 8.9h2.5l1.4-2.2h7.6l1.4 2.2h2.5a1.7 1.7 0 0 1 1.7 1.7v7.1a1.7 1.7 0 0 1-1.7 1.7H4.3a1.7 1.7 0 0 1-1.7-1.7v-7.1a1.7 1.7 0 0 1 1.7-1.7z"/>
+        <circle cx="12" cy="13.9" r="3.3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+
+    <!-- 导出（分享给微信 / 存到本地） -->
+    <symbol id="i-export" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+              d="M12 15.4V4.1M8.1 8l3.9-3.9L15.9 8M5.6 13.4v5a1.7 1.7 0 0 0 1.7 1.7h9.4a1.7 1.7 0 0 0 1.7-1.7v-5"/>
     </symbol>
 
     <!-- 重命名 -->
@@ -258,11 +279,11 @@
                 <span class="stat-val" id="statReturn">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label">盘中最高累计</span>
+                <span class="stat-label" title="D1 起每天在最高价卖出、次日开盘买回（最后一天收盘买回），单笔 (卖-买)/买 逐日复利（不计手续费与滑点）">做T累计</span>
                 <span class="stat-val stat-val--sm" id="statHigh">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label">最大回撤</span>
+                <span class="stat-label" title="D1 起按时间顺序维护历史最高净值（最高价参与），逐点计算相对该峰值的回撤后取最深值">最大回撤</span>
                 <span class="stat-val stat-val--sm" id="statHighLow">-</span>
             </div>
         </div>
@@ -288,11 +309,33 @@
 
         <div class="form-group">
             <label for="inputStock">股票代码 / 名称</label>
-            <input type="text" class="form-control" id="inputStock" placeholder="例如：600519 贵州茅台" autocomplete="off" enterkeyhint="done">
+            <!-- 右侧扫描按钮：从持仓 / 自选列表的截图里一次抓出多只代码，
+                 交互和电商 App 的「拍照搜同款」一致 -->
+            <div class="form-row">
+                <input type="text" class="form-control" id="inputStock" placeholder="例如：600519 贵州茅台" autocomplete="off" enterkeyhint="done">
+                <button class="scan-btn" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
+                    <svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg>
+                </button>
+            </div>
             <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
         </div>
+        <input type="file" id="scanFile" accept="image/*" hidden>
 
         <button class="btn-submit" id="btnConfirmAdd" type="button">保存推荐</button>
+    </div>
+</div>
+
+<!-- ============ 截图识别结果（批量录入） ============ -->
+<div class="modal" id="importModal">
+    <div class="modal-content modal-content--import">
+        <h3 class="modal-title">识别结果</h3>
+        <p class="import-sub" id="importSub">—</p>
+        <div class="import-list" id="importList"></div>
+        <p class="import-status" id="importStatus" hidden></p>
+        <div class="import-foot">
+            <button class="btn-ghost" id="importRetry" type="button">重选图片</button>
+            <button class="btn-submit btn-submit--inline" id="importConfirm" type="button" disabled>识别中…</button>
+        </div>
     </div>
 </div>
 
@@ -330,6 +373,8 @@
 <script src="js/features/calendar.js"></script>
 <script src="js/features/drawer.js"></script>
 <script src="js/features/add-stock.js"></script>
+<script src="js/features/export.js"></script>
+<script src="js/features/import-shot.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
