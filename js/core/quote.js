@@ -7,6 +7,25 @@
 
     var isNum = BT.util.isNum;
 
+    /* ---------------- 追踪窗口 ----------------
+       一只标的只看 D0…D15（建仓日 + 15 个交易日 = 16 根）。
+       到 D15 就截止：再往后既不取数也不入库，仓库不会被无限拉长，
+       统计口径也固定在「D15 之前的表现」这一件事上。
+       改这个数字，取数截止、标签、统计分母会一起跟着变。 */
+    var TRACK_DAYS = 15;
+
+    /** 把任意长度的序列裁进追踪窗口；越界的尾巴直接丢掉 */
+    function clampTrack(track) {
+        var list = Array.isArray(track) ? track : [];
+        return list.length > TRACK_DAYS + 1 ? list.slice(0, TRACK_DAYS + 1) : list;
+    }
+
+    /** 这条序列是否已经走完整个窗口（等价于「已截止，不再更新」） */
+    function isFinished(track) {
+        var list = Array.isArray(track) ? track : [];
+        return list.length >= TRACK_DAYS + 1;
+    }
+
     /** 一条行情记录是否可用（必须有正的价格） */
     function isValidPrice(record) {
         return !!record && isNum(record.price) && Number(record.price) > 0;
@@ -27,9 +46,10 @@
      * - cumulative 以「首个有效价格」为基准
      * - today 只读最后一个槽位，绝不拿前一日涨跌幅冒充今日
      * - daysTracked = 槽位数 - 1（推荐日算 D0）
+     * - ended 表示已经走到 D15 截止，today 那一格是 D15 当天而不是「今天」
      */
     function returnsOf(stock) {
-        var track = Array.isArray(stock && stock.track) ? stock.track : [];
+        var track = clampTrack(stock && stock.track);
         var valid = track.filter(isValidPrice);
 
         if (!valid.length) {
@@ -38,6 +58,7 @@
                 validTrack: [],
                 validCount: 0,
                 daysTracked: Math.max(0, track.length - 1),
+                ended: isFinished(track),
                 today: null,
                 cumulative: null
             };
@@ -55,6 +76,7 @@
             validTrack: valid,
             validCount: valid.length,
             daysTracked: Math.max(0, track.length - 1),
+            ended: isFinished(track),
             today: dailyChange(latestSlot),
             cumulative: cumulative
         };
@@ -87,20 +109,32 @@
     }
 
     /**
-     * 做T逐笔台账：建仓之后（D1 起）每天按「当日最高价卖出、次日开盘价买回」记一笔。
+     * 某一根 K 线的「日内基准」= 该交易日的前收盘价。
+     * 优先取记录自带的 prevClose；缺失时退回它前面最近一条有效收盘。
+     * 详情页四格（开盘/最高/最低/收盘）与最高累计共用这一个基准，
+     * 两处数字才不会打架。
+     */
+    function sessionBase(list, index) {
+        var record = list[index];
+        var prev = record && record.prevClose;
+        if (isNum(prev) && Number(prev) > 0) return Number(prev);
+
+        for (var k = index - 1; k >= 0; k--) {
+            if (isValidPrice(list[k])) return Number(list[k].price);
+        }
+        return null;
+    }
+
+    /**
+     * 最高累计台账：建仓之后（D1 起）每天记一笔「当天最高价相对前收的涨幅」。
      *
-     *     单笔收益率 = (卖出价 - 买回价) / 买回价      ← 分母是买回价（买回同等股数动用的资金）
+     *     当日最高% = (当日最高价 - 当日前收) / 当日前收 × 100%
      *
-     * 最后一天没有次日开盘，按「当日收盘价买回」（用户口径）。
-     * 次日记录缺失或无效时同样退回首日收盘，保证最后一段也能落账。
+     * 就是详情页四格里「最高」那一格的百分比，一天一个，原样取出来。
      *
      * 为什么从 D1 起：D0 的最高价发生在收盘建仓之前，那根上影线跟这笔持仓无关。
-     *
-     * 注意两个数必须落在同一个分母上：D2 的「开盘 -0.99%」是相对 D1 收盘，
-     * D1 的「最高 +3.96%」是相对 D1 前收 —— 直接拿百分比相减会算出 5% 这种
-     * 不存在的收益。所以这里一律用绝对价格相除，天然同基准。
      */
-    function tTradeLedger(track) {
+    function highCumLedger(track) {
         var list = Array.isArray(track) ? track : [];
         if (!basePrice(list)) return null;
 
@@ -111,30 +145,16 @@
             if (!isValidPrice(day)) continue;
             if (!isNum(day.high) || Number(day.high) <= 0) continue;
 
-            var sell = Number(day.high);
-            var next = list[i + 1];
-            var buy = null;
-            var buyDate = day.date;
-            var buyKind = 'close';
+            var base = sessionBase(list, i);
+            if (!base) continue;
 
-            if (next && isValidPrice(next) && isNum(next.open) && Number(next.open) > 0) {
-                buy = Number(next.open);
-                buyDate = next.date;
-                buyKind = 'nextOpen';
-            } else if (isValidPrice(day)) {
-                buy = Number(day.price);      // 最后一天 / 次日无数据：当日收盘买回
-            }
-
-            if (!buy || buy <= 0) continue;
-
+            var high = Number(day.high);
             ledger.push({
                 day: i,
-                sellDate: day.date,
-                sell: sell,
-                buyDate: buyDate,
-                buy: buy,
-                buyKind: buyKind,
-                pct: (sell - buy) / buy * 100
+                date: day.date,
+                high: high,
+                base: base,
+                pct: (high / base - 1) * 100
             });
         }
 
@@ -142,26 +162,25 @@
     }
 
     /**
-     * 做T累计收益 —— 【方案A：复利累计】
+     * 最高累计 —— 【D1…D15 每天那个「最高%」直接相加】
      *
-     *     累计 = ∏(1 + 单笔收益率) - 1
+     *     合计 = Σ (当日最高价 / 当日前收 - 1)
      *
-     * 不复用「单利相加」（方案B）：每笔 T 赚到的钱会买回更多股数，
-     * 第二天的差价是建立在放大后的仓位上的，相加会低估。
-     * 用本文件末尾的 printTTrade() 可以把两种口径同时打出来核对。
+     * 用户口径原话：「把每一天的那个最高百分比相加就等于最高累计」。
+     * 所以这里连成本价都不参与：每一格取的就是四格里「最高」那个数，
+     * 逐日加起来，一个点都不重算、不复利、不折算。
      *
-     * 手续费、印花税、滑点都不计 —— 这是理论天花板，不是可落地收益。
+     * 它不是「能拿到手的收益」，而是「这 15 天里每天冲高那一截叠加起来有多厚」。
+     * 手续费、滑点不计。
      */
-    function tTradeGain(track) {
-        var ledger = tTradeLedger(track);
+    function highCumSum(track) {
+        var ledger = highCumLedger(track);
         if (!ledger) return null;
-        if (!ledger.length) return 0;     // 刚建仓、还没有 D1：做T收益就是 0
+        if (!ledger.length) return 0;     // 刚建仓、还没有 D1
 
-        var factor = 1;
-        for (var i = 0; i < ledger.length; i++) {
-            factor *= 1 + ledger[i].pct / 100;
-        }
-        return (factor - 1) * 100;
+        var sum = 0;
+        for (var i = 0; i < ledger.length; i++) sum += ledger[i].pct;
+        return sum;
     }
 
     /**
@@ -208,36 +227,33 @@
     }
 
     /**
-     * 把做T逐笔明细打到控制台，方便手算核对：
-     *   BT.quote.printTTrade(BT.store.locateStock(id).stock)
+     * 把最高累计逐笔打到控制台，方便手算核对：
+     *   BT.quote.printHighCum(BT.store.locateStock(id).stock)
      * 详情抽屉每次打开会自动调用一次（收起在一个 group 里，不吵）。
      */
-    function printTTrade(stockOrTrack) {
+    function printHighCum(stockOrTrack) {
         var track = Array.isArray(stockOrTrack)
             ? stockOrTrack
             : (stockOrTrack && stockOrTrack.track);
-        var ledger = tTradeLedger(track);
+        var ledger = highCumLedger(track);
         if (!ledger) return null;
         if (!ledger.length) return [];
 
         var sum = 0;
-        var factor = 1;
         var table = ledger.map(function (item) {
             sum += item.pct;
-            factor *= 1 + item.pct / 100;
             return {
-                '卖出日': item.sellDate,
-                '卖出(最高)': item.sell.toFixed(2),
-                '买回日': item.buyDate,
-                '买回': item.buy.toFixed(2),
-                '买回取自': item.buyKind === 'nextOpen' ? '次日开盘' : '当日收盘',
-                '单笔': item.pct.toFixed(2) + '%'
+                '日期': item.date,
+                '前收': item.base.toFixed(2),
+                '最高价': item.high.toFixed(2),
+                '当日最高': item.pct.toFixed(2) + '%',
+                '累计': sum.toFixed(2) + '%'
             };
         });
 
         if (window.console) {
-            var label = '做T明细 · 复利 ' + ((factor - 1) * 100).toFixed(2) + '%'
-                + ' · 单利 ' + sum.toFixed(2) + '%';
+            var label = '最高累计 · D1–D' + ledger[ledger.length - 1].day
+                + ' 逐日相加 ' + sum.toFixed(2) + '%';
             if (console.groupCollapsed) console.groupCollapsed(label);
             if (console.table) console.table(table);
             if (console.groupEnd) console.groupEnd();
@@ -253,23 +269,28 @@
             track: base.track,
             validCount: base.validCount,
             daysTracked: base.daysTracked,
+            ended: base.ended,
             today: base.today,
             cumulative: base.cumulative,
-            ttrade: base.validCount ? tTradeGain(base.track) : null,
+            highCum: base.validCount ? highCumSum(base.track) : null,
             drawdown: base.validCount ? maxDrawdown(base.track) : null
         };
     }
 
     BT.quote = {
+        TRACK_DAYS: TRACK_DAYS,
+        clampTrack: clampTrack,
+        isFinished: isFinished,
         isValidPrice: isValidPrice,
         dailyChange: dailyChange,
         returnsOf: returnsOf,
         trendClass: trendClass,
         basePrice: basePrice,
         pctFrom: pctFrom,
-        tTradeGain: tTradeGain,
-        tTradeLedger: tTradeLedger,
-        printTTrade: printTTrade,
+        sessionBase: sessionBase,
+        highCumLedger: highCumLedger,
+        highCumSum: highCumSum,
+        printHighCum: printHighCum,
         maxDrawdown: maxDrawdown,
         metricsOf: metricsOf
     };

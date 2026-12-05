@@ -20,6 +20,7 @@
     var bound = false;       // 事件只绑一次
     var edit = null;         // 行内编辑中：{ kind: 'rename' | 'create', id }
     var confirmId = '';      // 删除确认中的分组 id
+    var importState = null;  // 待确认的导入：{ fileName, info, payload }
     var focusInput = false;  // 刚进入编辑态：重建后把焦点放进输入框
     var lastClose = 0;       // 刚关闭的时间戳：防止关面板那一下又被触发按钮打开
 
@@ -86,6 +87,31 @@
             + '</div>';
     }
 
+    /* 导入确认：就地展开，不另开浮层。
+       只有「本地已经有数据」时才出现 —— 空库说明是刚换的设备，直接整份恢复更符合直觉 */
+    function importHtml() {
+        var esc = util.escapeHTML;
+        var info = importState.info;
+        var name = importState.fileName;
+        if (name.length > 22) name = name.slice(0, 21) + '…';
+
+        var line = info.groups + ' 个分组 · ' + info.records + ' 条记录'
+            + (info.favorites ? ' · 收藏 ' + info.favorites + ' 只' : '');
+
+        return '<div class="grp-confirm grp-confirm--import">'
+            + '<p class="grp-ctitle">' + esc(line) + '</p>'
+            /* 三行以内必须说完：面板最宽只有 320 屏的 262px，
+               多一个字就会折出孤字行，比少说一句难看得多 */
+            + '<p class="grp-csub">' + esc(name) + ' · 本地已有 ' + store.totalRecords() + ' 条'
+            + '<br>合并只补新的，覆盖整份替换</p>'
+            + '<div class="grp-cbtns">'
+            + '<button class="grp-mini" type="button" data-act="import-cancel">取消</button>'
+            + '<button class="grp-mini is-go" type="button" data-act="import-merge">合并</button>'
+            + '<button class="grp-mini is-danger" type="button" data-act="import-replace">覆盖</button>'
+            + '</div>'
+            + '</div>';
+    }
+
     function footHtml() {
         if (edit && edit.kind === 'create') {
             return '<div class="grp-row grp-row--edit">'
@@ -95,11 +121,22 @@
         }
         return '<button class="grp-new" type="button" data-act="new">'
             + '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建分组</button>'
-            /* 导出：把全部分组的数据倒成一份 Markdown，分享到微信或存到本地，
-               直接丢给 AI 做「哪个指标更好」的横向分析 */
-            + '<button class="grp-export" type="button" data-act="export">'
+            /* 数据进出口：一对等宽按钮，上方一道发丝线把它和「新建分组」分开。
+               导入是 <label> 套着透明 file input —— 用户点到的是 input 本身，
+               iOS 上才会真的把文件交过来（详见 importer.js 顶部注释）。 */
+            + '<div class="grp-data">'
+            + '<label class="grp-data-btn" title="从备份文件恢复">'
+            + '<svg class="icon" aria-hidden="true"><use href="#i-import"></use></svg>'
+            + '<span>导入</span>'
+            /* 不写 accept：iOS 的「文件」里按扩展名过滤时，.json 有可能被置灰，
+               选不中就彻底走不通了。宁可不筛，选错文件校验会明确告诉你。 */
+            + '<input class="grp-file" type="file" id="grpImportFile" aria-label="导入备份文件">'
+            + '</label>'
+            + '<button class="grp-data-btn" type="button" data-act="export" title="导出备份或分析报告">'
             + '<svg class="icon" aria-hidden="true"><use href="#i-export"></use></svg>'
-            + '导出全部数据</button>';
+            + '<span>导出</span>'
+            + '</button>'
+            + '</div>';
     }
 
     function build() {
@@ -112,7 +149,7 @@
         });
 
         /* 确认条放最后：它比普通行高，插在列表中间会把整张面板顶来顶去 */
-        html += pending ? confirmHtml(pending) : footHtml();
+        html += pending ? confirmHtml(pending) : (importState ? importHtml() : footHtml());
         menu.innerHTML = html;
 
         if (focusInput) {
@@ -151,7 +188,22 @@
     function close() {
         edit = null;
         confirmId = '';
+        importState = null;
         setOpen(false);
+    }
+
+    /** 选完备份文件、校验通过后由 importer 调过来：把确认条放进面板 */
+    function previewImport(candidate) {
+        importState = candidate;
+        confirmId = '';
+        if (!open) setOpen(true);
+        else rebuild();
+    }
+
+    /** 放弃这次导入，回到常态页脚 */
+    function cancelImport() {
+        importState = null;
+        rebuild();
     }
 
     /* ---------------- 编辑 ---------------- */
@@ -227,6 +279,14 @@
                 if (BT.exporter) BT.exporter.run();
                 return;
             }
+            if (act === 'import-cancel') { cancelImport(); return; }
+            if (act === 'import-merge' || act === 'import-replace') {
+                var candidate = importState;
+                importState = null;
+                if (!candidate || !BT.importer) { rebuild(); return; }
+                BT.importer.apply(candidate, act === 'import-replace' ? 'replace' : 'merge');
+                return;
+            }
             if (act === 'rename') { edit = { kind: 'rename', id: gid }; focusInput = true; rebuild(); return; }
             if (act === 'remove') { confirmId = gid; rebuild(); return; }
             if (act === 'del-cancel') { confirmId = ''; rebuild(); return; }
@@ -247,7 +307,7 @@
         }
 
         var pick = event.target.closest('.grp-pick');
-        if (pick && rowEl && !confirmId) {
+        if (pick && rowEl && !confirmId && !importState) {
             var target = rowEl.dataset.gid;
             if (target !== store.activeGroupId()) {
                 store.setActiveGroup(target);
@@ -285,6 +345,7 @@
     function onDocKey(event) {
         if (!open || event.key !== 'Escape') return;
         if (confirmId) { confirmId = ''; rebuild(); return; }
+        if (importState) { importState = null; rebuild(); return; }
         setOpen(false);
         btn.focus();
     }
@@ -335,6 +396,8 @@
         render: render,
         bindEvents: bindEvents,
         close: close,
+        previewImport: previewImport,
+        cancelImport: cancelImport,
         isOpen: function () { return open; }
     };
 })(window.BT);

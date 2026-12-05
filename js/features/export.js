@@ -1,16 +1,20 @@
 /* ============================================================
-   features/export.js — 导出全部数据（给 AI 分析用）
+   features/export.js — 导出全部数据
    ------------------------------------------------------------
-   目的很具体：把整个 App 的记录倒出来丢给 AI，让它横向比较
-   「哪个分组（= 哪个选股指标）表现更好」。
-   所以导出物不是 JSON 也不是 CSV，而是**Markdown**：
-     · 顶上一张分组横向对比表 —— AI 第一眼就能回答「哪个指标好」
-     · 中间每个分组一张个股汇总表
-     · 底下每只标的的逐日四价（相对前收），用来挖形态与节奏
-   分组名 = 指标名，文件里原样保留，不做任何改名。
+   两个去处，问一句再走：
+
+   1) 分析报告（.md）— 丢给 AI 横向比较「哪个分组（= 哪个选股指标）表现更好」。
+      所以它不是 JSON 也不是 CSV，而是 Markdown：
+        · 顶上一张分组横向对比表 —— AI 第一眼就能回答「哪个指标好」
+        · 中间每个分组一张个股汇总表
+        · 底下每只标的的逐日四价（相对前收），用来挖形态与节奏
+      分组名 = 指标名，文件里原样保留，不做任何改名。
+
+   2) 数据备份（.json）— 换手机 / 换浏览器用的整份数据，
+      由 features/importer.js 原样恢复。行情也一起带走，导入后不用重新拉。
 
    交付方式：优先系统分享面板（iOS 上直接出现「微信」），
-   不支持时退回下载，Mardown 文件存到本机。
+   不支持时退回下载，文件存到本机。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -133,8 +137,9 @@
         blocks.push('1. **分组名就是选股指标名**。不同分组 = 不同指标打出的推荐池，可以直接横向比较哪个指标更有效。');
         blocks.push('2. **D0 = 推荐日**，按推荐日收盘价买入；D1/D2… 是之后每个交易日。');
         blocks.push('3. **收盘累计** = 最新收盘价 / D0 收盘价 - 1，代表真实的持有收益。');
-        blocks.push('4. **做T累计（复利）** = D1 起每天「当日最高价卖出、次日开盘价买回」（最后一天当日收盘买回），'
-            + '单笔 = (卖出价 - 买回价) / 买回价，再 `∏(1 + 单笔) - 1`。不计手续费与滑点，是理论天花板。');
+        blocks.push('4. **最高累计（逐日相加）** = D1…D15 每天 `(当日最高价 / 当日前收 - 1) × 100%`（就是详情页四格里「最高」那个数），'
+            + '把这些百分点**直接相加**，不复利、不折算。'
+            + '它是「每天冲高那一截叠起来有多厚」的强度指标，不等于到手收益。');
         blocks.push('5. **最大回撤** = D1 起按时间顺序维护历史最高净值（最高价也参与），逐点算相对峰值的回撤，取最深的那个；没跌破峰值记 0。');
         blocks.push('6. **达标档位**（正向）：D3 收盘 > +5% / D5 > +10% / D10 > +15% / D15 > +20%；'
             + '反向为对称的 -5% / -10% / -15% / -20%。括号里是当天实际涨幅。');
@@ -144,7 +149,7 @@
 
         blocks.push('## 分组横向对比');
         blocks.push('');
-        blocks.push('| 指标（分组） | 只数 | 平均累计 | 胜率 | 平均做T累计 | 平均最大回撤 | D3 达标 | D5 达标 | D10 达标 | D15 达标 |');
+        blocks.push('| 指标（分组） | 只数 | 平均累计 | 胜率 | 平均最高累计 | 平均最大回撤 | D3 达标 | D5 达标 | D10 达标 | D15 达标 |');
         blocks.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
         payload.forEach(function (item) {
             var info = groupSummary(item.group, item.entries);
@@ -152,7 +157,7 @@
             rows.push('| ' + cell(item.group.name) + ' | ' + info.count
                 + ' | ' + pct(s.avgCumulative)
                 + ' | ' + (s.winRate === null ? '—' : Math.round(s.winRate) + '%')
-                + ' | ' + pct(s.avgTTrade)
+                + ' | ' + pct(s.avgHighCum)
                 + ' | ' + pct(s.avgDrawdown)
                 + ' | ' + info.hits[0] + ' | ' + info.hits[1] + ' | ' + info.hits[2] + ' | ' + info.hits[3] + ' |');
         });
@@ -178,7 +183,7 @@
             blocks.push('- 记录数：' + item.entries.length + ' 只');
             blocks.push('- 推荐日跨度：' + (dates.length ? dates[0] + ' ~ ' + dates[dates.length - 1] : '—'));
             blocks.push('');
-            blocks.push('| # | 名称 | 代码 | 推荐日 | 持有天数 | 收盘累计 | 做T累计 | 最大回撤 | 达标档位 |');
+            blocks.push('| # | 名称 | 代码 | 推荐日 | 持有天数 | 收盘累计 | 最高累计 | 最大回撤 | 达标档位 |');
             blocks.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 
             item.entries.forEach(function (entry, index) {
@@ -189,7 +194,7 @@
                     + ' | ' + cell(entry.date)
                     + ' | ' + (m.validCount ? m.daysTracked : '—')
                     + ' | ' + pct(m.cumulative)
-                    + ' | ' + pct(m.ttrade)
+                    + ' | ' + pct(m.highCum)
                     + ' | ' + pct(m.drawdown)
                     + ' | ' + badgeText(entry.stock) + ' |');
             });
@@ -216,8 +221,8 @@
     }
 
     /* ---------------- 交付 ---------------- */
-    function download(text, filename) {
-        var blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    function download(text, filename, mime) {
+        var blob = new Blob([text], { type: mime + ';charset=utf-8' });
         var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
@@ -228,7 +233,33 @@
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
     }
 
-    function run() {
+    /**
+     * 有系统分享面板就走分享：「微信」直接出现在第一屏，关掉面板就等于取消，
+     * 不会再偷偷存一份到本地。不支持时才退回下载。
+     */
+    function deliver(text, filename, mime, message) {
+        var file = null;
+        try {
+            file = new File([text], filename, { type: mime });
+        } catch (error) { file = null; }
+
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+            navigator.share({ files: [file], title: filename }).then(function () {
+                util.showToast(message);
+            }, function (error) {
+                if (error && error.name === 'AbortError') return;
+                download(text, filename, mime);
+                util.showToast(message + '，已存到本地');
+            });
+            return;
+        }
+
+        download(text, filename, mime);
+        util.showToast(message + '，已存到本地');
+    }
+
+    /* ---------------- 出口 ---------------- */
+    function runMarkdown() {
         var pack;
         try {
             pack = build();
@@ -239,28 +270,54 @@
         }
 
         if (!pack.count) { util.showToast('还没有可以导出的记录'); return; }
+        deliver(pack.text, pack.name, 'text/markdown', '已导出 ' + pack.count + ' 条记录');
+    }
 
-        var file = null;
+    /** 整份备份：分组、记录、行情、收藏、当前分组，全在里头 */
+    function backupBuild() {
+        return {
+            text: JSON.stringify(store.backupOf()),
+            name: 'backtrack-backup-' + fileStamp(new Date()) + '.json',
+            count: store.totalRecords()
+        };
+    }
+
+    function runBackup() {
+        var pack;
         try {
-            file = new File([pack.text], pack.name, { type: 'text/markdown' });
-        } catch (error) { file = null; }
-
-        /* 有系统分享面板就走分享：iOS / Android 上「微信」直接出现在第一屏，
-           关掉面板就等于取消，不会再偷偷存一份到本地。 */
-        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-            navigator.share({ files: [file], title: pack.name }).then(function () {
-                util.showToast('已导出 ' + pack.count + ' 条记录');
-            }, function (error) {
-                if (error && error.name === 'AbortError') return;
-                download(pack.text, pack.name);
-                util.showToast('分享不可用，已保存到本地');
-            });
+            pack = backupBuild();
+        } catch (error) {
+            console.error('[BackTrack] 备份失败', error);
+            util.showToast('备份失败，请重试');
             return;
         }
 
-        download(pack.text, pack.name);
-        util.showToast('已导出 ' + pack.count + ' 条记录到本地');
+        if (!pack.count) { util.showToast('还没有可以备份的记录'); return; }
+        deliver(pack.text, pack.name, 'application/json', '已备份 ' + pack.count + ' 条记录');
     }
 
-    BT.exporter = { run: run, build: build };
+    /** 「导出」先问一句：给 AI 看的报告，还是换设备用的备份 */
+    function runMenu() {
+        if (!BT.actionSheet) { runMarkdown(); return; }
+
+        BT.actionSheet.open({
+            title: '导出',
+            options: [
+                { value: 'backup', label: '数据备份（.json）', desc: '换手机 / 换浏览器时导入它，整份恢复' },
+                { value: 'report', label: '分析报告（.md）', desc: '分组对比表 + 逐日行情，丢给 AI 做分析' }
+            ],
+            onPick: function (value) {
+                if (value === 'backup') runBackup();
+                else runMarkdown();
+            }
+        });
+    }
+
+    BT.exporter = {
+        run: runMenu,
+        runMarkdown: runMarkdown,
+        runBackup: runBackup,
+        build: build,
+        backupBuild: backupBuild
+    };
 })(window.BT);

@@ -42,6 +42,12 @@
 
     function el(id) { return util.el(id); }
 
+    /** 录入弹窗里当前选中的推荐日期（隐藏域），取不到就退回今天 */
+    function dateValue() {
+        var field = el('inputDate');
+        return (field && field.value) || util.todayISO();
+    }
+
     /* ---------------- 引擎 ---------------- */
     function ensureLib() {
         if (window.Tesseract) return Promise.resolve();
@@ -125,6 +131,7 @@
         canvas.height = Math.round(img.naturalHeight * scale);
 
         var ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('这张图太大，设备内存不够，换一张小一点的截图再试');
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         /* 灰度 + 提对比：代码是灰字、涨跌是红绿字，去色后数字之间的
@@ -313,6 +320,9 @@
 
     function openSheet() {
         if (!modal) modal = el('importModal');
+        /* 面板不存在时不能静默吞掉异常：那会让 busy 一直卡住，
+           之后每次点相机都「没反应」 */
+        if (!modal) throw new Error('识别面板没有挂载');
         modal.classList.add('active');
     }
 
@@ -388,12 +398,56 @@
     }
 
     /* ---------------- 主流程 ---------------- */
+    /**
+     * 识别的硬性时限。首次要下载约 5 MB 模型，给得宽松一点；
+     * 但「永远转圈」比报错更糟 —— 到点必须把 busy 放掉并给出可操作的提示，
+     * 否则后面每次点相机都会被 busy 挡回去，表现就是彻底「没反应」。
+     */
+    var BUSY_LIMIT = 75000;
+
     function recognize(file, date) {
-        if (busy) return;
+        if (busy) { util.showToast('上一张还在识别，请稍等'); return; }
         busy = true;
+
         reset(date);
-        openSheet();
-        setStatus('正在读取截图…');
+        try {
+            openSheet();
+            setStatus('正在读取截图…');
+        } catch (error) {
+            /* 面板挂不上 → 立刻放掉 busy，并且要让用户看见发生了什么 */
+            busy = false;
+            util.showToast(error && error.message ? error.message : '识别面板打不开');
+            return;
+        }
+
+        var settled = false;
+        var limitTimer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            busy = false;
+            failHard('识别超时了。可能是网络太慢，或这个浏览器不支持本地识别 —— '
+                + '换 Safari / Chrome 再试，也可以先手动输入。');
+        }, BUSY_LIMIT);
+
+        function finish() {
+            if (settled) return;
+            settled = true;
+            clearTimeout(limitTimer);
+            busy = false;
+        }
+
+        function failHard(message) {
+            setStatus(message, 'error');
+            rows = [];
+            var list = el('importList');
+            if (list) {
+                list.innerHTML = '<div class="import-empty">这次没有识别成功。'
+                    + '首次使用需要联网下载识别模型；也可以先手动输入一两只。</div>';
+            }
+            var confirm = el('importConfirm');
+            if (confirm) { confirm.disabled = true; confirm.textContent = '重试'; }
+            resolving = false;
+        }
 
         loadImage(file).then(function (loaded) {
             return ensureWorker(setStatus).then(function (instance) {
@@ -472,17 +526,8 @@
                 setStatus('');
             });
         }).catch(function (error) {
-            resolving = false;
-            setStatus(error && error.message ? error.message : '识别失败，请重试', 'error');
-            rows = [];
-            var list = el('importList');
-            if (list) list.innerHTML = '<div class="import-empty">识别没有成功。'
-                + '首次使用需要联网下载识别模型；也可以先手动输入一两只。</div>';
-            var confirm = el('importConfirm');
-            if (confirm) { confirm.disabled = true; confirm.textContent = '重试'; }
-        }).then(function () {
-            busy = false;
-        });
+            failHard(error && error.message ? error.message : '识别失败，请重试');
+        }).then(finish);
 
     }
 
@@ -529,13 +574,88 @@
         }, Promise.resolve());
     }
 
-    /* ---------------- 绑定 ---------------- */
+    /* ---------------- 选图 → 处理 ----------------
+       iOS 系（Safari / 夸克这类 WKWebView 内嵌浏览器）在选完图之后**不一定**派发 change：
+         · input 处于 display:none 时几乎必定不派发 —— 所以 index.html 里不再用
+           hidden，而是把 .scan-file 透明地盖在相机图标上（用户点到的是 input 本身，
+           属于真实手势激活，事件一定回来）
+         · 即使派发，window.focus / visibilitychange / change 三者的顺序也不保证
+       所以这里不赌单一事件：change 与 input 都接，回到前台再补一次兜底，
+       同一次选择用「序号」去重，绝不会因为兜底而把一张图识别两遍。 */
+    var pickSeq = 0;          // 点一次相机按钮 +1，作为这一次选择的编号
+    var handledSeq = 0;       // 已经进入识别流程的编号
+    var pendingPick = null;   // { seq, at, date } —— 还没拿到文件的那次选择
+    var settleTimer = null;
+    var settleTries = 0;
+    var lastEmptyToast = 0;
+
+    function armWatchdog() {
+        clearTimeout(settleTimer);
+        settleTries = 0;
+        /* 回到页面后留 700ms：change 一般落在这个窗口内；
+           没到说明事件被浏览器吞了，这时直接读 input.files 兜底 */
+        settleTimer = setTimeout(checkPendingPick, 700);
+    }
+
+    function checkPendingPick() {
+        var input = el('scanFile');
+        if (!input || !pendingPick) return;
+
+        var file = input.files && input.files[0];
+        if (file) { handlePicked(file, pendingPick.seq); return; }
+
+        /* 给 change 一点时间：有的机型是先回前台、再补发事件。
+           连试 4 次（约 1.6s）都还是空的，才算「浏览器没把图交过来」。 */
+        if (settleTries < 4) {
+            settleTries++;
+            settleTimer = setTimeout(checkPendingPick, 400);
+            return;
+        }
+
+        settleTries = 0;
+        pendingPick = null;
+        /* 用户主动取消选择也会走到这里，所以文案保持中性；
+           真丢了事件时这句提示就是「为什么没反应」的答案。
+           6 秒内只提示一次，连点不会刷屏。 */
+        if (Date.now() - lastEmptyToast > 6000) {
+            lastEmptyToast = Date.now();
+            util.showToast('没有选到图片');
+        }
+    }
+
+    function handlePicked(file, seq) {
+        if (!file) return;
+        if (seq && seq === handledSeq) return;   // 同一次选择只处理一次
+        if (seq) handledSeq = seq;
+
+        pendingPick = null;
+        clearTimeout(settleTimer);
+
+        var input = el('scanFile');
+        var date = (input && input.dataset.date) || store.state.selectedDate || util.todayISO();
+        recognize(file, date);
+    }
+
     function pickFile(date) {
         var input = el('scanFile');
         if (!input) return;
-        input.value = '';
-        input.dataset.date = date || '';
+
+        stampPick(date);
         input.click();
+    }
+
+    /** 记下「这一次选择」的编号与日期。必须在选择器弹出前同步跑完。 */
+    function stampPick(date) {
+        var input = el('scanFile');
+        if (!input) return;
+
+        var seq = ++pickSeq;
+        pendingPick = { seq: seq, at: Date.now() };
+        input.dataset.date = date || dateValue();
+        input.dataset.seq = String(seq);
+        /* 先清空：同一张图再选一次也能触发 change，files 里也不会留上一张 */
+        if (input.value) input.value = '';
+        armWatchdog();
     }
 
     function bindEvents() {
@@ -543,15 +663,40 @@
         bound = true;
         modal = el('importModal');
 
-        el('scanFile').addEventListener('change', function () {
-            var file = this.files && this.files[0];
-            var date = this.dataset.date || store.state.selectedDate || util.todayISO();
+        var input = el('scanFile');
+
+        function onPicked(event) {
+            var file = event.target.files && event.target.files[0];
             if (!file) return;
-            recognize(file, date);
+            handlePicked(file, Number(event.target.dataset.seq) || 0);
+        }
+
+        input.addEventListener('change', onPicked);
+        /* 少数 WebKit 版本只派发 input 不派发 change，两个都接，靠序号去重 */
+        input.addEventListener('input', onPicked);
+
+        /* 直接点在透明 input 上时（正常路径），先打标再让系统选择器接管。
+           click 一定早于系统弹窗，所以这里改 dataset 是赶得上的。
+           如果刚刚是 pickFile 打的标（300ms 内），不重复计数。 */
+        input.addEventListener('click', function () {
+            if (pendingPick && Date.now() - pendingPick.at < 300) return;
+            stampPick(dateValue());
         });
 
+        /* 键盘 / 无障碍路径仍走程序触发，两条路都留着 */
         el('scanBtn').addEventListener('click', function () {
-            pickFile(el('inputDate').value);
+            pickFile(dateValue());
+        });
+
+        /* 从相册 / 相机回来以后补一刀：事件顺序不可靠，谁先到谁触发检查 */
+        window.addEventListener('focus', function () {
+            if (pendingPick) armWatchdog();
+        });
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden && pendingPick) armWatchdog();
+        });
+        window.addEventListener('pageshow', function () {
+            if (pendingPick) armWatchdog();
         });
 
         el('importConfirm').addEventListener('click', confirmAdd);
@@ -569,9 +714,11 @@
             updateConfirm();
         });
 
-        modal.addEventListener('click', function (event) {
-            if (event.target === modal) closeSheet();
-        });
+        if (modal) {
+            modal.addEventListener('click', function (event) {
+                if (event.target === modal) closeSheet();
+            });
+        }
     }
 
     BT.importShot = {

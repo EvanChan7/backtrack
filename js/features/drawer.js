@@ -19,22 +19,11 @@
         return store.locateStock(openStockId);
     }
 
-    /* 口径统一收在 core/quote.js：详情页与统计页共用同一套定义 */
+    /* 口径统一收在 core/quote.js：详情页与统计页共用同一套定义。
+       「日内基准（前收）」也搬去了那边（quote.sessionBase），
+       四格的「最高%」与页头的「最高累计」用的是同一个分母。 */
     var pctFrom = quote.pctFrom;
     var basePrice = quote.basePrice;
-
-    /**
-     * 日内基准：该交易日的前收盘价。
-     * 开盘/最高/最低/收盘 只有相对「前收」才是行情软件的通行口径；
-     * 拿成本价当分母，会把 11-13 这种「开 17.25、收 18.02、涨 5.01%」的阳线
-     * 画成「开盘跌 4.27%、最高才涨 0.28%」，和同花顺 / 东财完全对不上。
-     * 前收缺失时退回上一条有效记录的收盘价（序列首根没有前收，只能给 null）。
-     */
-    function prevCloseOf(record, fallback) {
-        var prev = record && record.prevClose;
-        if (util.isNum(prev) && Number(prev) > 0) return Number(prev);
-        return util.isNum(fallback) && Number(fallback) > 0 ? Number(fallback) : null;
-    }
 
     function cellHtml(label, value, base) {
         var pct = pctFrom(value, base);
@@ -46,22 +35,10 @@
 
     function timelineHtml(track) {
         var entry = basePrice(track);   // 成本价：累计收益的 100%
-        var bases = [];                 // 每天自己的「前收」
-        var prevPrice = null;
 
-        for (var i = 0; i < track.length; i++) {
-            var item = track[i] || {};
-            if (!quote.isValidPrice(item)) { bases.push(null); continue; }
-            bases.push(prevCloseOf(item, prevPrice));
-            prevPrice = Number(item.price);
-        }
-
-        /* 做T逐笔：按「日序号」建索引，画到对应那一天的下面，
-           让「累计 +15.27% 是怎么来的」可以直接一天一天对 */
-        var ledger = quote.tTradeLedger(track) || [];
-        var tradeByDay = {};
-        ledger.forEach(function (item) { tradeByDay[item.day] = item; });
-
+        /* 每天的日内基准（前收）由 quote.sessionBase 统一给出：
+           四格里的「最高」与页头「最高累计」用的是同一个分母，
+           两处数字必然对得上。 */
         var html = '';
 
         for (var j = track.length - 1; j >= 0; j--) {
@@ -69,9 +46,8 @@
             if (!quote.isValidPrice(record)) continue;
 
             var gain = pctFrom(record.price, entry);
-            var base = bases[j];
+            var base = quote.sessionBase(track, j);
             var dayIndex = 'D' + j;
-            var trade = tradeByDay[j];
 
             html += '<div class="timeline-day' + (j === 0 ? ' day0' : '') + '">'
                 + '<div class="tl-header">'
@@ -96,18 +72,6 @@
                 + cellHtml('最低', record.low, base)
                 + cellHtml('收盘', record.price, base)
                 + '</div>'
-                /* 当天这一笔做T：最高价卖、次日开盘接回（最后一天收盘接回）。
-                   只在这一天真的有台账时出现，D0（建仓日）没有。 */
-                + (trade
-                    ? '<p class="tl-ttrade">'
-                        + '<span class="tl-ttrade-tag">做T</span>'
-                        + '<span class="tl-ttrade-flow">卖 ' + trade.sell.toFixed(2)
-                        + ' → ' + (trade.buyKind === 'nextOpen' ? '次日开 ' : '收盘 ') + trade.buy.toFixed(2)
-                        + '</span>'
-                        + '<span class="tl-ttrade-pct ' + quote.trendClass(trade.pct) + '">'
-                        + util.formatPercent(trade.pct) + '</span>'
-                    + '</p>'
-                    : '')
                 + '</div>';
         }
 
@@ -133,16 +97,21 @@
         util.el('drawerCode').textContent = stock.code || '--';
         syncFavoriteButton(stock.id);
 
-        util.el('statDays').textContent = metrics.validCount ? metrics.daysTracked : util.NO_DATA;
+        var daysEl = util.el('statDays');
+        daysEl.textContent = metrics.validCount ? metrics.daysTracked : util.NO_DATA;
+        /* 走完 D15 就在天数后面标「已截止」：时间轴到此为止不是缺数据，
+           而是这只标的的追踪窗口本来就结束了 */
+        daysEl.parentNode.classList.toggle('is-ended', !!metrics.ended);
 
         var returnEl = util.el('statReturn');
         returnEl.textContent = util.formatPercent(metrics.cumulative);
         returnEl.className = 'stat-val ' + quote.trendClass(metrics.cumulative);
 
-        var highPct = quote.tTradeGain(metrics.track);
+        /* 最高累计：D1 起每天四格里「最高」那个百分比直接相加，口径见 quote.highCumSum */
+        var highCum = quote.highCumSum(metrics.track);
         var highEl = util.el('statHigh');
-        highEl.textContent = util.formatPercent(highPct);
-        highEl.className = 'stat-val stat-val--sm ' + quote.trendClass(highPct);
+        highEl.textContent = util.formatPercent(highCum);
+        highEl.className = 'stat-val stat-val--sm ' + quote.trendClass(highCum);
 
         if (metrics.validCount) {
             /* 最大回撤：按时间序维护历史峰值（最高价也参与），逐点算相对峰值的
@@ -182,8 +151,8 @@
         renderStock(stock);
         util.el('timelineContent').scrollTop = 0;
 
-        /* 把做T逐笔打到控制台（复利 / 单利两种口径一起），方便手算核对 */
-        if (quote.printTTrade) quote.printTTrade(stock);
+        /* 把最高累计的逐日值打到控制台，方便手算核对 */
+        if (quote.printHighCum) quote.printHighCum(stock);
 
         overlay.classList.add('active');
         drawer.classList.add('active');

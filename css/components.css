@@ -317,33 +317,50 @@
     height: 13px;
 }
 
-/* 导出：和「新建分组」同一行高、同一个左侧图标位，
-   但用次级色 + 上方一道发丝线，把「管理分组」和「拿走数据」分成两组动作 */
-.grp-export {
-    position: relative;
+/* 数据进出口：一对等宽按钮，上方一道发丝线把「管理分组」和「拿走/带回数据」分开。
+   用次级底色而不是文字链 —— 这两个动作不常用，但不该藏起来。 */
+.grp-data {
     display: flex;
-    align-items: center;
-    width: 100%;
-    height: 48px;
-    padding: 0 8px 0 36px;
-    margin-top: 6px;
+    gap: var(--s2);
+    margin-top: var(--s2);
+    padding-top: var(--s2);
     border-top: 1px solid var(--hairline);
-    border-radius: 16px;
+}
+
+.grp-data-btn {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 42px;
+    border-radius: 14px;
+    background: rgba(120, 120, 128, .16);
     color: var(--text-secondary);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
-    text-align: left;
+    letter-spacing: -.01em;
+    cursor: pointer;
     transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-.grp-export:active { background: rgba(255, 255, 255, .06); color: var(--text-primary); }
-.grp-export .icon {
+.grp-data-btn:active { background: rgba(120, 120, 128, .32); color: var(--text-primary); }
+.grp-data-btn .icon { flex: none; width: 15px; height: 15px; }
+
+/* file input 必须真实存在、真实可点，而且铺满整颗按钮：
+   iOS / WKWebView 上隐藏过的 input 选完文件不派发 change，
+   表现就是「点了没反应」。透明盖在上面 = 手指直接点在 input 上。 */
+.grp-file {
     position: absolute;
-    left: 14px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 14px;
-    height: 14px;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
 }
+.grp-file:focus-visible { outline: none; }
+.grp-data-btn:focus-within { background: rgba(120, 120, 128, .26); color: var(--text-primary); }
 
 .grp-confirm {
     margin-top: 4px;
@@ -365,6 +382,12 @@
 }
 .grp-mini.danger { background: var(--color-up); color: #fff; }
 .grp-mini:active { opacity: .82; }
+
+/* 导入确认里的两个选项：推荐项用强调色实底，破坏项只用一层淡红底。
+   反过来把「覆盖」做成大红块，会把最危险的那个动作变成视觉焦点。 */
+.grp-mini.is-go { background: var(--accent); color: #fff; }
+.grp-mini.is-danger { background: rgba(255, 69, 58, .16); color: var(--danger); }
+.grp-confirm--import .grp-cbtns { margin-top: 12px; }
 
 /* ================= 回到最新：浮在 Dock 正上方 ================= */
 .back-latest {
@@ -475,43 +498,49 @@
 }
 
 /* 达标角标：不再是浮在卡头上方的一排胶囊，
-   而是收进日期下方的小票据行，和「N 只」同一条基线。 */
-/* 卡头角标：同一张卡里可能同时亮 2–4 个档位，横向位置根本不够，
-   所以允许彼此压住一部分 —— 每个标签带一圈同底色的描边环，
-   叠在一起也是「一节一节」的，不会糊成一片。 */
+   而是收进日期下方的小票据行，和「N 只」同一条基线。
+
+   同一张卡里最多会同时亮 4 个档位（D3 D5 D10 D15），按实缝并排放不下，
+   会把日期那一行撑开、把股票名挤成省略号。所以允许彼此压住一部分，
+   靠每个标签自带的一圈「底色描边」切出层次 ——
+   环用 border 而不是 box-shadow：border 长在盒内，压过去只会盖住邻居的环
+   和 1px 内边距，邻居的字一个都不会被啃掉。 */
 .card-badges {
     display: inline-flex;
+    align-items: center;
+    flex: none;
     min-width: 0;
 }
 .card-badge {
-    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 16px;
-    padding: 0 4.5px;
-    border-radius: 5px;
-    /* 环用 box-shadow 而不是 outline：outline 不跟随圆角，方角会露出来 */
-    box-shadow: 0 0 0 2.5px var(--bg-surface);
-    background: var(--lv-d3-bg);
-    color: var(--lv-d3);
+    height: 14px;
+    /* 同 .row-badge：右侧多留 4px 给后一格压住，压的是内边距不是字 */
+    padding: 0 6.5px 0 3px;
+    border-radius: 4px;
+    box-shadow: 0 0 0 1.5px var(--bg-surface);
+    background: var(--lv-d3);
+    color: var(--lv-ink);
     font-family: var(--font-num-sm);
-    font-size: 9.5px;
+    font-size: 8.5px;
     font-weight: 500;
-    letter-spacing: .06em;
+    letter-spacing: 0;
     line-height: 1;
 }
-.card-badge + .card-badge { margin-left: -4px; }
+.card-badge:last-child { padding-right: 3px; }
+/* -4.5px = 右内边距(6.5) - 环(1.5) */
+.card-badge + .card-badge { margin-left: -4.5px; }
 
 /* 四档四色（正向）。反向不出现标签，配色只给统计卡的家族色用 */
 .card-badge.lv-D3,
-.row-badge.lv-D3 { background: var(--lv-d3-bg); color: var(--lv-d3); }
+.row-badge.lv-D3 { background: var(--lv-d3); color: var(--lv-ink); }
 .card-badge.lv-D5,
-.row-badge.lv-D5 { background: var(--lv-d5-bg); color: var(--lv-d5); }
+.row-badge.lv-D5 { background: var(--lv-d5); color: var(--lv-ink); }
 .card-badge.lv-D10,
-.row-badge.lv-D10 { background: var(--lv-d10-bg); color: var(--lv-d10); }
+.row-badge.lv-D10 { background: var(--lv-d10); color: var(--lv-ink); }
 .card-badge.lv-D15,
-.row-badge.lv-D15 { background: var(--lv-d15-bg); color: var(--lv-d15); }
+.row-badge.lv-D15 { background: var(--lv-d15); color: var(--lv-ink); }
 
 /* 卡头：左「日期大字 + 只数/角标小字」，右「整卡今日/累计」。
    日期用 300 字重的展示数字，和 10.5px 的小字一起构成第一层大小对比。 */
@@ -563,7 +592,7 @@
 .card-meta {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
     overflow: hidden;
 }
@@ -685,7 +714,9 @@
 /* 个股行 */
 .stock-row {
     display: grid;
-    grid-template-columns: minmax(0, .82fr) minmax(0, 1.55fr);
+    /* 左列放「名称 + 四档标签」，四档全亮时最挤；
+       右列是走势图 + 两个百分比，本身有富余。给它多让一点。 */
+    grid-template-columns: minmax(0, .92fr) minmax(0, 1.45fr);
     align-items: center;
     gap: 10px;
     min-height: 74px;
@@ -706,32 +737,37 @@
     gap: 5px;
     min-width: 0;
 }
-/* 行内角标：名字先占位、角标往左压一点盖住名字尾巴，
-   宁可标签压住半个字，也不要出现「移远…」这种半截名字。 */
+/* 行内角标：名称先占位、角标紧随其后。四档全亮时也要塞得下，
+   所以和卡头同一套逻辑：小一号 + 允许压住 + 底色描边切层次。 */
 .row-badges {
     display: inline-flex;
+    align-items: center;
     flex: none;
-    /* 负边距把「名字被挤成移远…」的临界点往后推，但不能压到看不出缝：
-       配合 .stock-title-row 的 5px 间距，净剩 3px + 一圈描边 */
-    margin-left: -2px;
+    /* 往名字方向收 1px：净剩的缝是「描边 + 1px」，比整段 5px 间距省得多 */
+    margin-left: 1px;
 }
 .row-badge {
-    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 15px;
-    padding: 0 3.5px;
-    border-radius: 4.5px;
-    box-shadow: 0 0 0 2px var(--bg-surface);
-    background: var(--lv-d3-bg);
-    color: var(--lv-d3);
+    height: 12.5px;
+    /* 内边距左右不对称是故意的：右边多留的那 3px 就是「被后一格压住」的地方。
+       压过去盖掉的是内边距，字一个都不碰；看上去却像叠了一节。 */
+    padding: 0 5px 0 2px;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1.5px var(--bg-surface);
+    background: var(--lv-d3);
+    color: var(--lv-ink);
     font-family: var(--font-num-sm);
-    font-size: 9px;
+    font-size: 7.5px;
     font-weight: 500;
-    letter-spacing: .04em;
+    letter-spacing: 0;
     line-height: 1;
 }
+/* 最后一格后面没有邻居来压，右侧内边距收回去，组尾才不会拖着一条空白 */
+.row-badge:last-child { padding-right: 2px; }
+/* -3.5px = 右内边距(5) - 环(1.5)：后一格的环正好落在前一格的内边距里，
+   露出来是一条完整、宽度恒定的深色缝 */
 .row-badge + .row-badge { margin-left: -3.5px; }
 .stock-name {
     min-width: 0;
@@ -867,7 +903,7 @@
 
 /* ================= 达标统计 =================
    信息密度靠「一行两个」的网格撑起来：
-     · 概览四格：平均累计 / 胜率 / 平均做T累计 / 平均最大回撤
+     · 概览四格：平均累计 / 胜率 / 平均最高累计 / 平均最大回撤
      · 极值卡：最好与最差的那只
      · 正向达标 ×4、反向达标 ×4
    每张档位卡只有三级：档位（11.5）/ 数字（32 · 300）/ 命中条（3px），
@@ -877,16 +913,21 @@
     flex-direction: column;
     gap: 22px;
 }
+/* 区块内的卡片间距也走同一个 --card-gap：
+   概览格与极值卡之间、档位卡之间都是 4px，标题行单独留出一点呼吸，
+   否则 4px 会让标题和第一排卡粘在一起。桌面端只改 --stats-gap 一处。 */
 .stats-section {
+    --stats-gap: var(--card-gap);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--stats-gap);
     min-width: 0;
 }
 .stats-section-head {
     display: flex;
     align-items: center;
     gap: 7px;
+    margin-bottom: 6px;
     padding: 0 4px;
     min-width: 0;
 }
@@ -928,7 +969,7 @@
 .stats-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--card-gap);
+    gap: var(--stats-gap, var(--card-gap));
 }
 
 /* ---------------- 概览格 ---------------- */
@@ -1006,16 +1047,28 @@
     letter-spacing: -.02em;
 }
 
-/* ---------------- 档位卡 ---------------- */
+/* ---------------- 档位卡 ----------------
+   现在整格可点：点开从底部升起「这一档是哪些票」的明细列表。
+   用 button 而不是 div —— 可点的东西就该是按钮，键盘和读屏才拿得到。 */
 .level-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
     min-width: 0;
     padding: 13px 14px 14px;
+    border: 0;
     border-radius: var(--radius-card);
     background: var(--bg-surface);
+    color: inherit;
     text-align: left;
+    -webkit-tap-highlight-color: transparent;
+    transition: background .15s var(--ease), transform .15s var(--ease);
+}
+.level-card:active { background: #242426; transform: scale(.985); }
+.level-card[disabled] { cursor: default; }
+.level-card[disabled]:active { background: var(--bg-surface); transform: none; }
+@media (hover: hover) {
+    .level-card:not([disabled]):hover { background: #212123; }
 }
 .level-head {
     display: flex;
@@ -1189,7 +1242,9 @@
     .level-rule { font-size: 10px; }
     .stats-grid { gap: 8px; }
     .stock-row {
-        grid-template-columns: minmax(0, .92fr) minmax(0, 1.48fr);
+        /* 320 上走势图已经藏了，右列只剩两个百分比，不需要 1.48 的份；
+           把宽度让给「名称 + 四档标签」这一侧 */
+        grid-template-columns: minmax(0, 1.12fr) minmax(0, 1.28fr);
         gap: 8px;
         padding-left: 14px;
         padding-right: 14px;
@@ -1205,10 +1260,12 @@
     .stock-name { font-size: 14.5px; }
     /* 320 下横向紧：字号再收一档，靠列宽比例把「代码 · 追踪 N 天」整段保住 */
     .stock-meta { font-size: 9.5px; letter-spacing: 0; }
-    /* 达标标识也收一档，把宽度让给股票名（四字名在 320 上才不会被截成「宁德…」） */
+    /* 达标标识也收一档：320 上横向最紧，只把字号和右内边距压一压 */
     .stock-title-row { gap: 4px; }
-    .row-badges { margin-left: -2px; }
-    .row-badge { height: 14px; padding: 0 3px; font-size: 8.5px; }
+    .row-badges { margin-left: 0; }
+    .row-badge { height: 12px; padding: 0 4px 0 1.5px; font-size: 7px; }
+    .row-badge:last-child { padding-right: 1.5px; }
+    .row-badge + .row-badge { margin-left: -2.5px; }
     .mini-chart { height: 44px; }
 }
 

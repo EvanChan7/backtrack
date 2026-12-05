@@ -47,6 +47,7 @@
   js/data/store.js           数据仓库（分组 + 记录）、本机持久化
   js/ui/sparkline.js         列表迷你走势图
   js/ui/action-sheet.js      底部动作面板（选项单选）
+  js/ui/level-sheet.js       达标明细面板（统计页点档位卡，看是哪几只）
   js/ui/wheel-date.js        年/月/日 三列滚轮日期选择器
   js/views/feed.js           每日批次流（日期卡片 + 单开手风琴）
   js/views/sidebar.js        桌面端日期树
@@ -55,7 +56,8 @@
   js/features/drawer.js      个股详情
   js/features/add-stock.js   录入推荐
   js/features/import-shot.js 从截图批量识别代码（OCR → 批量入组）
-  js/features/export.js      导出全部数据（Markdown，分享到微信 / 存本地）
+  js/features/export.js      导出：分析报告（.md，给 AI）/ 数据备份（.json，换设备）
+  js/features/importer.js    导入备份（换手机、换浏览器时整份恢复）
   js/app.js                  编排层（启动、渲染、全局交互）
 
   说明：全部使用传统 <script> 而非 ES Module，
@@ -153,6 +155,12 @@
     <symbol id="i-export" viewBox="0 0 24 24">
         <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
               d="M12 15.4V4.1M8.1 8l3.9-3.9L15.9 8M5.6 13.4v5a1.7 1.7 0 0 0 1.7 1.7h9.4a1.7 1.7 0 0 0 1.7-1.7v-5"/>
+    </symbol>
+
+    <!-- 导入（把备份收回托盘里，和导出同一支箭、同一个托盘） -->
+    <symbol id="i-import" viewBox="0 0 24 24">
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+              d="M12 3.9v8.6M8.3 8.8l3.7 3.7 3.7-3.7M5.6 13.4v5a1.7 1.7 0 0 0 1.7 1.7h9.4a1.7 1.7 0 0 0 1.7-1.7v-5"/>
     </symbol>
 
     <!-- 重命名 -->
@@ -279,7 +287,7 @@
                 <span class="stat-val" id="statReturn">-</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label" title="D1 起每天在最高价卖出、次日开盘买回（最后一天收盘买回），单笔 (卖-买)/买 逐日复利（不计手续费与滑点）">做T累计</span>
+                <span class="stat-label" title="D1…D15 每天那根 K 线「最高%」（最高价 / 当日前收 - 1）逐日直接相加，不复利。是「每天冲高那一截叠起来有多厚」，不是到手收益">最高累计</span>
                 <span class="stat-val stat-val--sm" id="statHigh">-</span>
             </div>
             <div class="stat-item">
@@ -309,18 +317,22 @@
 
         <div class="form-group">
             <label for="inputStock">股票代码 / 名称</label>
-            <!-- 右侧扫描按钮：从持仓 / 自选列表的截图里一次抓出多只代码，
-                 交互和电商 App 的「拍照搜同款」一致 -->
+            <!-- 扫描按钮放在输入框内部右侧，和「推荐日期」那格的日历图标同一个位置：
+                 一块输入域只有一个外轮廓，不再拼成「输入框 + 独立方块」两个块 -->
             <div class="form-row">
-                <input type="text" class="form-control" id="inputStock" placeholder="例如：600519 贵州茅台" autocomplete="off" enterkeyhint="done">
+                <input type="text" class="form-control" id="inputStock" placeholder="600519 贵州茅台" autocomplete="off" enterkeyhint="done">
                 <button class="scan-btn" id="scanBtn" type="button" aria-label="从截图批量识别" title="从截图批量识别">
                     <svg class="icon" aria-hidden="true"><use href="#i-scan"></use></svg>
                 </button>
+                <!-- 真正的 file input 透明地盖在相机图标上。
+                     为什么不让 JS 去 input.click()：iOS 的 Safari / 夸克这类
+                     WKWebView 只认「用户直接点在了 input 上」，程序触发的点击
+                     经常只弹出选择器、选完却不派发 change（旧版就是这么「没反应」的）。
+                     直接盖在上面 = 真正的手势激活，事件一定回来。 -->
+                <input type="file" id="scanFile" class="scan-file" accept="image/*" aria-label="从截图批量识别">
             </div>
             <p class="form-hint form-hint--inline" id="stockHint" hidden></p>
         </div>
-        <input type="file" id="scanFile" accept="image/*" hidden>
-
         <button class="btn-submit" id="btnConfirmAdd" type="button">保存推荐</button>
     </div>
 </div>
@@ -365,6 +377,7 @@
 <script src="js/data/store.js"></script>
 <script src="js/ui/sparkline.js"></script>
 <script src="js/ui/action-sheet.js"></script>
+<script src="js/ui/level-sheet.js"></script>
 <script src="js/ui/wheel-date.js"></script>
 <script src="js/views/feed.js"></script>
 <script src="js/views/stats.js"></script>
@@ -374,6 +387,7 @@
 <script src="js/features/drawer.js"></script>
 <script src="js/features/add-stock.js"></script>
 <script src="js/features/export.js"></script>
+<script src="js/features/importer.js"></script>
 <script src="js/features/import-shot.js"></script>
 <script src="js/app.js"></script>
 </body>

@@ -128,13 +128,13 @@
     }
 
     /**
-     * 组合概览：平均收盘累计 / 胜率 / 平均做T累计 / 平均最大回撤 + 最好最差个股。
+     * 组合概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤 + 最好最差个股。
      * 只统计拿到行情的标的，没行情的既不进分子也不进分母。
      */
     function summaryOf(stocks) {
         var list = Array.isArray(stocks) ? stocks : [];
         var cums = [];
-        var ttrades = [];
+        var highs = [];
         var draws = [];
         var winners = 0;
         var best = null;
@@ -145,7 +145,7 @@
             if (m.cumulative === null) return;
 
             cums.push(m.cumulative);
-            if (m.ttrade !== null) ttrades.push(m.ttrade);
+            if (m.highCum !== null) highs.push(m.highCum);
             if (m.drawdown !== null) draws.push(m.drawdown);
             if (m.cumulative > 0) winners++;
 
@@ -157,7 +157,7 @@
             total: list.length,
             tracked: cums.length,
             avgCumulative: mean(cums),
-            avgTTrade: mean(ttrades),
+            avgHighCum: mean(highs),
             avgDrawdown: mean(draws),
             winRate: cums.length ? (winners / cums.length) * 100 : null,
             winners: winners,
@@ -174,6 +174,7 @@
         levelsFor: levelsFor,
         gainAt: gainAt,
         hasDay: hasDay,
+        reached: reached,
         levelsOf: levelsOf,
         badgesOf: badgesOf,
         tallyOf: tallyOf,

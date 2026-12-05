@@ -221,6 +221,11 @@
     margin-right: 8px;
     color: #5E5E63;
 }
+/* 追踪窗口走完（D15）：标一句「已截止」，说明天数停在这里是设计而不是缺数据 */
+.drawer-days.is-ended::after {
+    content: " · 已截止";
+    color: #5E5E63;
+}
 /* 详情头部操作：收藏 + 编辑，同尺寸圆形按钮，无描边 */
 .drawer-actions {
     display: flex;
@@ -432,45 +437,6 @@
 .tl-value.text-up { color: var(--color-up); }
 .tl-value.text-down { color: var(--color-down); }
 
-/* 当天这一笔做T —— 挂在四格下面的一行小字：
-   「做T  卖 26.02 → 次日开 25.48    +2.08%」
-   左侧流程说明走得越轻越好，右侧的百分比才是要看的数。 */
-.tl-ttrade {
-    display: flex;
-    align-items: baseline;
-    gap: 7px;
-    margin-top: 7px;
-    /* 与 .tl-grid 的左右内边距对齐：「做T」这一行的起点要落在「开盘」下面 */
-    padding: 0 14px;
-    line-height: 1.3;
-}
-.tl-ttrade-tag {
-    flex: none;
-    color: var(--text-tertiary);
-    font-size: 9.5px;
-    font-weight: 500;
-    letter-spacing: .1em;
-}
-.tl-ttrade-flow {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text-tertiary);
-    font-family: var(--font-num-sm);
-    font-size: 10.5px;
-    letter-spacing: .01em;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-}
-.tl-ttrade-pct {
-    flex: none;
-    margin-left: auto;
-    font-family: var(--font-num-sm);
-    font-size: 11.5px;
-    letter-spacing: -.01em;
-    font-variant-numeric: tabular-nums;
-}
-
 /* ---------------- 录入弹窗 ---------------- */
 .modal {
     position: fixed;
@@ -582,26 +548,47 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 .btn-submit:active { background: #0875E5; }
 .btn-submit[disabled] { opacity: .6; }
 
-/* 输入框 + 右侧扫描按钮：同一行、同一高度，按钮的圆角与输入框对齐 */
-.form-row {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-}
-.form-row .form-control { flex: 1; min-width: 0; }
+/* 输入框 + 内嵌扫描按钮
+   按钮叠在输入框内部右上，外观与「推荐日期」那格的日历图标一致：
+   一块输入域只有一个外轮廓。文字右侧留 52px，输入内容不会跑到按钮底下。 */
+.form-row { position: relative; }
+.form-row .form-control { padding-right: 54px; }
 .scan-btn {
-    flex: none;
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    bottom: 2px;
     display: grid;
     place-items: center;
-    width: 48px;
-    border-radius: 14px;
-    background: var(--bg-elevated);
+    width: 44px;
+    border-radius: 12px;
+    background: transparent;
     color: var(--text-secondary);
     transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 .scan-btn .icon { width: 21px; height: 21px; }
 .scan-btn:hover { color: var(--text-primary); }
-.scan-btn:active { background: var(--bg-hover); transform: scale(.95); }
+.scan-btn:active { background: rgba(255, 255, 255, .1); color: var(--text-primary); transform: scale(.94); }
+
+/* 选图的 file input：透明地盖在相机图标上，用户点到的是它本身。
+   为什么这么做：
+     · 用 display:none / hidden 时，iOS Safari 与 WKWebView（夸克、微信内置
+       浏览器等）选完图不派发 change —— 表现就是「点了相机，选完什么都没发生」
+     · 用 JS input.click() 也能弹选择器，但同样属于「程序触发」，
+       部分内嵌浏览器只在「用户直接点 input」时才保证回传文件
+   它必须是渲染状态、且面积足够被手指点到，所以做成 44×44、opacity 0。 */
+.scan-file {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 44px;
+    height: calc(100% - 4px);
+    opacity: 0;
+    cursor: pointer;
+    z-index: 2;
+    /* iOS 上给原生控件留一点点可点面积，别被上层遮住 */
+    -webkit-tap-highlight-color: transparent;
+}
 
 /* ---------------- 截图识别结果 ---------------- */
 .modal-content--import {
@@ -933,6 +920,26 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 }
 .sheet-option + .sheet-option { border-top: 1px solid var(--hairline); }
 .sheet-option:active { background: rgba(255, 255, 255, .06); }
+
+/* 带说明的选项：两行（名称 + 一句后果），高度跟着内容走 */
+.sheet-option.has-desc {
+    min-height: 60px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+}
+.sheet-option-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+.sheet-option-desc {
+    color: var(--text-tertiary);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 15px;
+    letter-spacing: 0;
+}
 .sheet-option .icon {
     width: 19px;
     height: 19px;
@@ -961,6 +968,176 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 }
 .sheet-cancel:active { background: rgba(60, 60, 64, .96); }
 
+/* ================= 达标明细面板（统计页档位卡点开） =================
+   和动作面板同一套进出场：底部升起 + 遮罩淡入，共享 --ease-out 与时长令牌。
+   面板本身是一张整卡（--bg-surface），头部固定、列表滚动、关闭按钮常驻底部，
+   所以列表再长也不会把「关闭」推出屏幕。 */
+.stats-sheet {
+    position: fixed;
+    inset: 0;
+    z-index: 470;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+.stats-sheet[hidden] { display: none; }
+
+.stats-sheet-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, .55);
+    opacity: 0;
+    transition: opacity var(--dur-sheet-out) var(--ease-sheet);
+}
+.stats-sheet.active .stats-sheet-mask {
+    opacity: 1;
+    transition: opacity .3s var(--ease-out);
+}
+
+.stats-sheet-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 520px;
+    max-height: min(78dvh, 720px);
+    overflow: hidden;
+    border-radius: 22px 22px 0 0;
+    background: var(--bg-surface);
+    will-change: transform;
+    transform: translateY(100%);
+    transition: transform var(--dur-sheet-out) var(--ease-sheet);
+}
+.stats-sheet.active .stats-sheet-panel {
+    transform: translateY(0);
+    transition: transform var(--dur-sheet) var(--ease-out);
+}
+
+.stats-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 16px 15px;
+    border-bottom: 1px solid var(--hairline);
+}
+/* 头部标签和列表里的角标同一套纯色：一眼确认「点开的是哪一档」 */
+.stats-sheet-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 5.5px;
+    background: var(--lv-d3);
+    color: var(--lv-ink);
+    font-family: var(--font-num-sm);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+}
+.stats-sheet-badge.lv-D3 { background: var(--lv-d3); }
+.stats-sheet-badge.lv-D5 { background: var(--lv-d5); }
+.stats-sheet-badge.lv-D10 { background: var(--lv-d10); }
+.stats-sheet-badge.lv-D15 { background: var(--lv-d15); }
+
+.stats-sheet-titles {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.stats-sheet-title {
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: -.01em;
+}
+.stats-sheet-sub {
+    overflow: hidden;
+    color: var(--text-tertiary);
+    font-family: var(--font-num-sm);
+    font-size: 11px;
+    letter-spacing: .01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stats-sheet-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+.stats-sheet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 57px;
+    padding: 9px 16px;
+    text-align: left;
+    -webkit-tap-highlight-color: transparent;
+    transition: background .15s var(--ease);
+}
+.stats-sheet-row + .stats-sheet-row { border-top: 1px solid var(--hairline); }
+.stats-sheet-row:active { background: rgba(255, 255, 255, .055); }
+@media (hover: hover) {
+    .stats-sheet-row:hover { background: rgba(255, 255, 255, .035); }
+}
+.ssr-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+.ssr-name {
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -.015em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ssr-meta {
+    overflow: hidden;
+    color: var(--text-tertiary);
+    font-family: var(--font-num-sm);
+    font-size: 10.5px;
+    letter-spacing: .02em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ssr-gain {
+    flex: none;
+    font-family: var(--font-num-sm);
+    font-size: 15px;
+    letter-spacing: -.02em;
+}
+.stats-sheet-empty {
+    padding: 26px 16px;
+    color: var(--text-tertiary);
+    font-size: 12.5px;
+    text-align: center;
+}
+
+.stats-sheet-close {
+    flex: none;
+    min-height: 50px;
+    margin: 10px 10px calc(10px + var(--safe-b));
+    border-radius: var(--radius-pill);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: .01em;
+    transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.stats-sheet-close:active { background: var(--bg-hover); transform: scale(.985); }
+
 /* 录入弹窗里的行内提示（识别结果 / 错误） */
 .form-hint--inline {
     margin: 7px 0 0;
@@ -982,7 +1159,6 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     .tl-tag { font-size: 10px; }
     .tl-change { font-size: 12.5px; }
     .tl-grid { gap: 6px; padding: 11px 10px 12px; }
-    .tl-ttrade { padding: 0 10px; }
     .tl-value { font-size: 13px; }
     .drawer-days { font-size: 10px; }
 }

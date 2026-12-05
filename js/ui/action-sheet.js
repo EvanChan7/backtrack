@@ -90,10 +90,18 @@
 
         listEl.innerHTML = current.options.map(function (item) {
             var on = item.value === current.value;
-            return '<button class="sheet-option' + (on ? ' is-active' : '') + '" type="button"'
-                + ' role="option" aria-selected="' + (on ? 'true' : 'false') + '"'
+            /* desc 是第二行小字：选项名之外还得说清「选它会发生什么」，
+               比如导出里的「换设备时导入它」和「丢给 AI 分析」 */
+            var desc = item.desc
+                ? '<span class="sheet-option-desc">' + util.escapeHTML(item.desc) + '</span>'
+                : '';
+            return '<button class="sheet-option' + (on ? ' is-active' : '') + (desc ? ' has-desc' : '') + '"'
+                + ' type="button" role="option" aria-selected="' + (on ? 'true' : 'false') + '"'
                 + ' data-value="' + util.escapeHTML(item.value) + '">'
-                + '<span>' + util.escapeHTML(item.label || item.value) + '</span>'
+                + '<span class="sheet-option-main">'
+                + '<span class="sheet-option-label">' + util.escapeHTML(item.label || item.value) + '</span>'
+                + desc
+                + '</span>'
                 + '<svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>'
                 + '</button>';
         }).join('');

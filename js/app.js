@@ -124,9 +124,10 @@
 
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') return;
-            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 滚轮 → 日历 → 抽屉 → 录入
+            // 浮层按层级从高到低关闭：分组菜单 → 动作面板 → 达标明细 → 滚轮 → 日历 → 抽屉 → 录入
             if (BT.groups.isOpen()) { BT.groups.close(); return; }
             if (BT.actionSheet.isOpen()) { BT.actionSheet.close(); return; }
+            if (BT.levelSheet.isOpen()) { BT.levelSheet.close(); return; }
             if (BT.dateWheel.isOpen()) { BT.dateWheel.close(); return; }
             BT.importShot.close();
             BT.calendar.close();
@@ -178,6 +179,7 @@
         BT.drawer.bindEvents();
         BT.addStock.bindEvents();
         BT.importShot.bindEvents();
+        BT.importer.bindEvents();
         BT.sidebar.bindEvents();
         BT.groups.bindEvents();
         BT.feed.bindEvents();

@@ -46,6 +46,10 @@
         maxSync: 60           // 单轮最多同步标的数
     };
 
+    /* 追踪窗口（D0…D15，共 16 根）：和 core/quote.js 同一个数字，
+       取数截断与「已截止不再请求」都用它，避免两处各写一个 15。 */
+    var TRACK_DAYS = (BT.quote && BT.quote.TRACK_DAYS) || 15;
+
     /* ---------------- 数据源健康状态 ----------------
        按「域名」而不是「公司」计数：K 线域名挂了不代表检索域名也挂了，
        分开计数才能既止住无效重试，又不误伤还能用的接口。 */
@@ -687,9 +691,17 @@
             stock.secid = guessSecid(stock.code);
         }
 
-        if (!options.force && stock.track && stock.track.length && isFresh(stock)) {
-            if (stock.syncState !== 'ready') stock.syncState = 'ready';
-            return Promise.resolve(stock.track);
+        if (!options.force && stock.track && stock.track.length) {
+            /* 走完 D0…D15 就不再取数：既不给接口添无意义的请求，
+               也不会因为「最后一天不是今天」而每次渲染都判定为过期。 */
+            if (BT.quote && BT.quote.isFinished(stock.track)) {
+                if (stock.syncState !== 'ready') stock.syncState = 'ready';
+                return Promise.resolve(stock.track);
+            }
+            if (isFresh(stock)) {
+                if (stock.syncState !== 'ready') stock.syncState = 'ready';
+                return Promise.resolve(stock.track);
+            }
         }
 
         var key = stock.id || stock.secid;
@@ -709,7 +721,8 @@
             for (var i = 0; i < records.length; i++) {
                 if (records[i].date <= recDate) base = i;
             }
-            var track = records.slice(base);
+            /* 只收录到 D15：base 之后取 16 根就停，后面的交易日再多也与这条推荐无关 */
+            var track = records.slice(base, base + TRACK_DAYS + 1);
 
             stock.track = track;
             stock.baseDate = track[0].date;

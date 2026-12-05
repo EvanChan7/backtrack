@@ -2,14 +2,14 @@
    views/stats.js — 达标统计视图
    ------------------------------------------------------------
    三块内容，全部围绕「推荐日 D0 收盘价」这一个基准：
-     1. 概览：平均收盘累计 / 胜率 / 平均做T累计 / 平均最大回撤
+     1. 概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤
      2. 极值：当前分组里最好与最差的那只
      3. 正向达标（D3/D5/D10/D15 涨过 5/10/15/20%）与
         反向达标（D3/D5/D10/D15 跌过 5/10/15/20%），一行两张卡片
    计算全部来自 core/stats.js，口径与详情页共用 core/quote.js。
 
-   档位卡只读不点：点开一档弹出「达标明细」的面板已经去掉 ——
-   统计页回答「哪一档有几只」，具体是谁，列表里已经用标签标出来了。
+   档位卡可点：点开一档，从底部升起这一档的明细列表，
+   看清「到底是谁达标了」，行内点进详情抽屉。
    ============================================================ */
 (function (BT) {
     'use strict';
@@ -51,8 +51,8 @@
                 '已同步行情的等权平均', quote.trendClass(summary.avgCumulative))
             + kpiHtml('胜率', rate,
                 summary.winners + ' 盈 · ' + summary.losers + ' 亏', 'neutral')
-            + kpiHtml('平均做T累计', util.formatPercent(summary.avgTTrade),
-                '每天顶卖尾盘接回 · 复利', quote.trendClass(summary.avgTTrade))
+            + kpiHtml('平均最高累计', util.formatPercent(summary.avgHighCum),
+                '每日最高%相加', quote.trendClass(summary.avgHighCum))
             + kpiHtml('平均最大回撤', util.formatPercent(summary.avgDrawdown),
                 '持有期最低点的平均', quote.trendClass(summary.avgDrawdown))
             + '</div>'
@@ -80,13 +80,20 @@
     /* ---------------- 档位卡 ----------------
        一张卡只有三级信息：档位 + 门槛（小字）→ 只数（大数字）→ 命中条。
        右侧百分比 = 达标只数 / 已走到该天数的样本，分母不包含「还没到那天」的标的。
-       用 div 而不是 button：这一格没有任何可点的地方，不该给出可点的暗示。 */
+       整格可点：点开从底部升起这一档的明细列表。0 只的格子退成只读，
+       点开一个空列表等于让人白点一次，不如干脆不给可点的暗示。 */
     function cardHtml(level, tally) {
         var rate = tally.rate;
         var width = rate === null ? 0 : Math.max(rate > 0 ? 1.5 : 0, Math.min(100, rate));
         var rateText = rate === null ? util.NO_DATA : Math.round(rate) + '%';
+        var dim = tally.count ? '' : ' is-zero';
 
-        return '<div class="level-card is-' + level.family + (tally.count ? '' : ' is-zero') + '">'
+        return '<button type="button" class="level-card is-' + level.family + dim + '"'
+            + ' data-family="' + util.escapeHTML(level.family) + '"'
+            + ' data-key="' + util.escapeHTML(level.key) + '"'
+            + (tally.count ? '' : ' disabled')
+            + ' aria-label="' + util.escapeHTML(level.key + ' ' + level.rule + '，'
+                + tally.count + ' 只达标，点击查看明细') + '">'
             + '<span class="level-head">'
             + '<span class="level-key">' + util.escapeHTML(level.key) + '</span>'
             + '<span class="level-rule">' + util.escapeHTML(level.rule) + '</span>'
@@ -97,7 +104,7 @@
             + '<span class="level-rate">' + rateText + '</span>'
             + '</span>'
             + '<span class="level-bar"><span class="level-bar-fill" style="width:' + width.toFixed(1) + '%"></span></span>'
-            + '</div>';
+            + '</button>';
     }
 
     function sectionHtml(family, stocks) {
@@ -119,6 +126,10 @@
     }
 
     function render() {
+        /* 重渲染（切分组 / 切页）时先把明细面板收掉：
+           它里面装的是上一个分组的数据，留着就会说谎 */
+        if (BT.levelSheet) BT.levelSheet.close();
+
         var items = allStocks();
         var stocks = items.map(function (item) { return item.stock; });
         var group = store.activeGroup();
@@ -149,14 +160,39 @@
             + sectionHtml('up', stocks)
             + sectionHtml('down', stocks)
             + '<p class="stats-note">以推荐日（D0）收盘价为基准，只有走到对应天数且有真实收盘价的股票才进分母；'
-            + '右侧百分比是该档达标只数占样本的比例。正向看涨过门槛，反向看跌过门槛。'
-            + '「做T累计」假设每天在最高价卖出、次日开盘接回（最后一天收盘接回）并复利滚动，不计手续费与滑点，是理论上限。</p>'
+            + '右侧百分比是该档达标只数占样本的比例。正向看涨过门槛，反向看跌过门槛，'
+            + '点任意一档可以看到达标的股票名单。追踪到 D15 截止，之后不再收录行情。'
+            + '「最高累计」就是把 D1…D15 每天四格里那个「最高%」（最高价 / 当日前收 - 1）'
+            + '逐个加起来，不复利、不折算。它衡量「每天冲高那一截叠起来有多厚」，不是到手收益。</p>'
             + '</div>';
     }
 
-    function teardown() { /* 视图外的浮层已全部移除，这里没有需要收尾的东西 */ }
+    function teardown() {
+        // 切页 / 重渲染时把明细面板一起收掉，避免它挂在新页面上
+        if (BT.levelSheet) BT.levelSheet.close();
+    }
 
-    function bindEvents() { /* 档位卡不再可点，统计页没有需要单独绑的事件 */ }
+    /* 事件挂在 #appContent 上、只绑一次：视图每次都用 innerHTML 重建，
+       绑在卡片上会随节点一起消失；绑在容器上则一直有效，靠选择器过滤即可。 */
+    var bound = false;
+
+    function openLevel(button) {
+        if (!button || button.disabled || !BT.levelSheet) return;
+        var level = core.levelsFor(button.dataset.family)
+            .filter(function (item) { return item.key === button.dataset.key; })[0];
+        if (!level) return;
+        BT.levelSheet.open(level, allStocks().map(function (item) { return item.stock; }));
+    }
+
+    function bindEvents() {
+        if (bound) return;
+        bound = true;
+
+        container().addEventListener('click', function (event) {
+            var card = event.target.closest ? event.target.closest('.level-card') : null;
+            if (card) openLevel(card);
+        });
+    }
 
     BT.stats = {
         render: render,

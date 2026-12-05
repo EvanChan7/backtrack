@@ -173,8 +173,10 @@
     .dock { bottom: 20px; }
 
     /* 桌面端版心宽，概览与档位卡都一行放四个；手机上仍然是一行两个。
-       整块与列表同宽居中，右侧不留一条空荡的留白。 */
-    .stats-grid { gap: 12px; max-width: 764px; margin-inline: auto; }
+       整块与列表同宽居中，右侧不留一条空荡的留白。
+       间距只改 --stats-gap 一处：网格与极值卡同时跟着变，不会一大一小。 */
+    .stats-section { --stats-gap: 12px; }
+    .stats-grid { max-width: 764px; margin-inline: auto; }
     .stats-grid--kpi,
     .stats-grid--levels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .kpi-card { padding: 15px 18px 16px; }
@@ -187,15 +189,14 @@
     .level-num { font-size: 36px; }
     .stats-section-head,
     .stats-note { max-width: 776px; margin-inline: auto; }
+    /* 明细面板在桌面端不贴底：居中浮起一张圆角卡，高度不超过视口的 76%。
+       仍旧只用 translateY 做进出场 —— 水平居中交给父级的 flex，别再叠 translate(-50%)。 */
     .stats-sheet-panel {
-        left: 50%;
-        right: auto;
         width: min(480px, calc(100vw - 40px));
         max-height: min(76dvh, 680px);
+        margin-bottom: 24px;
         border-radius: 22px;
-        transform: translate(-50%, 100%);
     }
-    .stats-sheet.active .stats-sheet-panel { transform: translate(-50%, 0); }
 
     /* 抽屉改为右侧滑出 */
     .drawer {

@@ -55,14 +55,19 @@
 
     /* ---------------- 行内达标标识 ----------------
        卡片收起时只在卡头亮 D3/D5/D10/D15，展开后必须能看出「是哪只」，
-       所以把同一枚标识也挂到股票名旁边。 */
+       所以把同一枚标识也挂到股票名旁边。
+
+       一行放不下四枚纯色标签（四枚 ~95px，名字会被挤成一个字），
+       所以行内只留「最高的两档」：档位越往后越重，D10/D15 才是要一眼看到的信号，
+       而「同时也过了 D3」对判断这只票没有增量信息。卡头仍然列全四档。 */
+    var ROW_BADGE_MAX = 4;
+
     function rowBadgesHtml(stock) {
         var levels = statsCore ? statsCore.levelsOf(stock) : [];
         if (!levels.length) return '';
         return '<span class="row-badges">'
-            + levels.map(function (level) {
-                /* lv-D3 / lv-D5 … 各给一个色相：标签会被压住一部分，
-                   颜色是唯一还认得出的线索 */
+            + levels.slice(-ROW_BADGE_MAX).map(function (level) {
+                /* lv-D3 / lv-D5 … 各给一个色相：扫一眼颜色就知道到了第几档 */
                 return '<span class="row-badge lv-' + util.escapeHTML(level.key) + '" title="'
                     + util.escapeHTML(level.range + ' ' + level.rule + '（' + util.formatPercent(level.gain) + '）')
                     + '">' + util.escapeHTML(level.key) + '</span>';
@@ -80,6 +85,9 @@
         var spark = BT.sparkline.render(stock.track, stock.id);
         var isFav = extraClass === 'fav-card';
         var name = util.escapeHTML(stock.name || '未命名标的');
+        /* 走完 D15 就不再收录，「今日」那一格其实是截止日 D15 的涨跌。
+           换个标签比让它永远停在旧数字上诚实 —— 这一列从此不再更新。 */
+        var dayLabel = m.ended ? 'D15' : '今日';
 
         return '<div class="swipe-item swipe-item--row" data-swipe="stock"'
             + ' data-date="' + util.escapeHTML(date) + '"'
@@ -107,7 +115,7 @@
             + '<div class="performance">'
             + '<div class="perf-cell">'
             + '<span class="perf-val ' + todayClass + '">' + util.formatPercent(m.today) + '</span>'
-            + '<span class="perf-label">今日</span></div>'
+            + '<span class="perf-label">' + dayLabel + '</span></div>'
             + '<div class="perf-cell">'
             + '<span class="perf-val ' + cumulativeClass + '">' + util.formatPercent(m.cumulative) + '</span>'
             + '<span class="perf-label">累计</span></div>'
@@ -120,21 +128,36 @@
 
     /* ---------------- 整卡汇总 ----------------
        百分比相加没有意义，所以用「等权平均」：当天所有拿到行情的标的算术平均。
-       没有数据时返回 null，页面上显示「—」，绝不拿 0 冒充。 */
+       没有数据时返回 null，页面上显示「—」，绝不拿 0 冒充。
+
+       与 D15 截止的关系（口径要一致，否则卡头会比行内数字更乐观）：
+         · 还有在跟踪的标的 → 只平均它们，标签仍是「今日」；
+         · 全卡都已截止     → 平均各自 D15 那天的涨跌，标签换成「D15」，
+                             因为这一列从此不再更新，写「今日」就是骗人。 */
     function cardAggregate(stocks) {
         var todaySum = 0;
         var todayCount = 0;
+        var endedSum = 0;
+        var endedCount = 0;
         var cumSum = 0;
         var cumCount = 0;
 
         stocks.forEach(function (stock) {
             var m = quote.returnsOf(stock);
-            if (m.today !== null) { todaySum += m.today; todayCount++; }
+            if (m.today !== null) {
+                if (m.ended) { endedSum += m.today; endedCount++; }
+                else { todaySum += m.today; todayCount++; }
+            }
             if (m.cumulative !== null) { cumSum += m.cumulative; cumCount++; }
         });
 
+        var live = todayCount > 0;
+
         return {
-            today: todayCount ? todaySum / todayCount : null,
+            today: live
+                ? todaySum / todayCount
+                : (endedCount ? endedSum / endedCount : null),
+            todayLabel: live ? '今日' : (endedCount ? 'D15' : '今日'),
             cumulative: cumCount ? cumSum / cumCount : null
         };
     }
@@ -269,7 +292,7 @@
             + '</span>'
             + '</span>'
             + '<span class="card-perf">'
-            + perfCell(agg.today, '今日')
+            + perfCell(agg.today, agg.todayLabel)
             + perfCell(agg.cumulative, '累计')
             + '</span>'
             + '</div>'
@@ -318,7 +341,7 @@
         if (!perf) return;
 
         var agg = cardAggregate(stocks);
-        perf.innerHTML = perfCell(agg.today, '今日') + perfCell(agg.cumulative, '累计');
+        perf.innerHTML = perfCell(agg.today, agg.todayLabel) + perfCell(agg.cumulative, '累计');
 
         var meta = card.querySelector('.card-meta');
         if (meta) {
@@ -883,7 +906,8 @@
                 var located = store.locateStock(row.dataset.stock);
                 found = located && located.stock;
             }
-            if (found) stocks.push(found);
+            /* 走完 D15 的标的不再刷新：它已经截止，重拉也只会拿到同样的 16 根 */
+            if (found && !quote.isFinished(found.track)) stocks.push(found);
         });
         if (!stocks.length) return Promise.resolve();
 
