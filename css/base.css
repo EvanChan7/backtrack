@@ -7,13 +7,14 @@
 
 html {
     height: 100%;
-    background: #000;
+    background: var(--bg-base);
     -webkit-text-size-adjust: 100%;
 }
 
 body {
-    height: 100vh;
-    height: 100dvh;
+    /* 高度统一走 --app-h：Safari 标签页 = dvh，独立 Web App = lvh（见 tokens.css）。
+       写死 100dvh 会让主屏幕 App 底部缺一条（iOS 26/27 的已知问题）。 */
+    height: var(--app-h);
     display: flex;
     padding: 0;
     overflow: hidden;
@@ -25,6 +26,12 @@ body {
     letter-spacing: -.015em;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
+}
+
+/* 不认识 dvh 的老内核：var(--app-h) 会整条失效、body 塌成 auto，
+   外壳一塌整页就没法滚了 —— 用 100vh 兜住这一档。 */
+@supports not (height: 1dvh) {
+    body { height: 100vh; }
 }
 
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -77,8 +84,9 @@ img, svg { display: block; }
     display: flex;
     flex-direction: column;
     gap: 10px;
-    /* 日期胶囊暂时隐藏，顶部不再为它留空；底部给 Dock 留出高度 */
-    padding: calc(max(10px, var(--safe-t)) + 8px) var(--page-gutter) calc(var(--dock-h) + var(--dock-bottom) + 22px + var(--safe-b));
+    /* 日期胶囊暂时隐藏，顶部不再为它留空；底部给 Dock 留出「胶囊高度 + 它距底边的距离」，
+       再多给 14px 的呼吸位 —— 最后一张卡要能完整停在胶囊上方，而不是被压住半行 */
+    padding: calc(max(10px, var(--safe-t)) + 8px) var(--page-gutter) calc(var(--dock-h) + var(--dock-offset) + 14px);
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;

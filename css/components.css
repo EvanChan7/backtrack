@@ -57,7 +57,7 @@
     position: fixed;
     left: var(--page-gutter);
     right: var(--page-gutter);
-    bottom: max(var(--dock-bottom), var(--safe-b));
+    bottom: var(--dock-offset);
     max-width: 552px;
     margin: 0 auto;
     z-index: 130;
@@ -393,7 +393,7 @@
 .back-latest {
     position: absolute;
     left: 50%;
-    bottom: calc(var(--dock-h) + 32px + var(--safe-b));
+    bottom: calc(var(--dock-offset) + var(--dock-h) + 10px);
     z-index: 129;
     display: inline-flex;
     align-items: center;
@@ -1158,7 +1158,7 @@
     position: fixed;
     z-index: 1000;
     left: 50%;
-    bottom: calc(var(--dock-h) + 34px + var(--safe-b));
+    bottom: calc(var(--dock-offset) + var(--dock-h) + 12px);
     width: max-content;
     max-width: calc(100vw - 32px);
     transform: translateX(-50%);

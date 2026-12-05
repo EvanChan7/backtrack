@@ -98,7 +98,11 @@
     --ctrl-h: 50px;
     --ctrl-pad: 4px;
     --dock-h: 52px;
+    /* Dock 距屏幕底边：--dock-bottom 是「没有 Home Indicator」时的最小间距，
+       --dock-offset 才是真正用的那一个 —— 有安全区时不再整条躲开，
+       只留出指示条本身的高度（34px 安全区 → 24px），胶囊才能真正贴到底。 */
     --dock-bottom: 10px;
+    --dock-offset: max(var(--dock-bottom), calc(var(--safe-b) - 10px));
     /* 页面左右 gutter：卡片与底部 Dock 共用。
        4px = 「卡片铺满屏幕」的视觉：只在边缘留一道缝，不切割内容。 */
     --page-gutter: 4px;
@@ -152,6 +156,14 @@
     --safe-t: env(safe-area-inset-top, 0px);
     --safe-b: env(safe-area-inset-bottom, 0px);
 
+    /* ---------- 应用外壳高度 ----------
+       普通 Safari 标签页里 dvh 才是「此刻看得见的高度」（工具栏会收放）；
+       但「添加到主屏幕」的独立 Web App 里 iOS 26/27 会把 dvh 少算一截
+       —— 实测少掉的正好是顶部状态栏那条 inset，底部于是露出一条 48px 纯黑。
+       独立模式没有会收起的工具栏，lvh（大视口 = 整块屏幕）才是真实高度，
+       所以只在这一模式下换用 lvh，Safari 标签页行为不变。 */
+    --app-h: 100dvh;
+
     /* ---------- 动效 ----------
        --ease      通用微交互
        --ease-out  减速曲线：面板「从底部升起」用这条，末段慢下来才有 app 的黏手感
@@ -163,4 +175,17 @@
     --dur: .18s;
     --dur-sheet: .44s;
     --dur-sheet-out: .26s;
+}
+
+/* 独立 Web App（添加到主屏幕）：换成整块屏幕的高度。
+   fullscreen 一并兜住（安卓 PWA 走同一个分支，那里 lvh 与 dvh 本来就相等）。
+   再叠一个 html.is-standalone —— 部分内核的 display-mode 媒体查询并不可靠，
+   由 index.html 同步补类，两条路任一生效即可。
+   整个包在 @supports 里：不认识 lvh 的内核拿到无效值会让 body 塌成 auto，
+   那比底部缺一条糟得多。 */
+@supports (height: 100lvh) {
+    @media (display-mode: standalone), (display-mode: fullscreen) {
+        :root { --app-h: 100lvh; }
+    }
+    html.is-standalone { --app-h: 100lvh; }
 }

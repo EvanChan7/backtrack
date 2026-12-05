@@ -12,6 +12,16 @@
 
     <title>BackTrack</title>
 
+    <!-- 独立 Web App 判定必须同步跑完：晚一步就会先按 dvh 排版再跳 48px。
+         媒体查询在 iOS 上可靠，这里再按 navigator.standalone 补一道，双保险。 -->
+    <script>
+        (function () {
+            var standalone = navigator.standalone
+                || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+            if (standalone) document.documentElement.classList.add('is-standalone');
+        })();
+    </script>
+
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
     <link rel="apple-touch-icon" href="assets/favicon.svg">
 

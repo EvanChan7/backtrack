@@ -136,7 +136,7 @@
     }
 
     .view-container {
-        padding: 18px 16px calc(var(--dock-h) + 34px);
+        padding: 18px 16px calc(var(--dock-h) + var(--dock-offset) + 14px);
         gap: 14px;
     }
     /* 内容宽度封顶，避免超宽屏下每行拉成一条 */
@@ -169,8 +169,11 @@
     .perf-label { font-size: 10px; }
     .performance { gap: 10px; }
 
-    /* 桌面端沿用同一套居中结构，只把离底距离加大 */
-    .dock { bottom: 20px; }
+    /* 桌面端沿用同一套居中结构，只把离底距离加大。
+       改的是 --dock-offset 本身，Dock / 回到最新 / 列表底部留白会一起跟着走，
+       否则按钮会正好压在胶囊顶边上。 */
+    :root { --dock-offset: 20px; }
+    .dock { bottom: var(--dock-offset); }
 
     /* 桌面端版心宽，概览与档位卡都一行放四个；手机上仍然是一行两个。
        整块与列表同宽居中，右侧不留一条空荡的留白。
