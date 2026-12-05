@@ -63,12 +63,15 @@
     z-index: 130;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 8px;
     pointer-events: none;
 }
 .dock > * { pointer-events: auto; }
-.dock-spacer { width: var(--dock-h); flex-shrink: 0; pointer-events: none; }
+/* 胶囊贴左；第一颗圆钮用 auto 边距把整组推到最右，
+   两颗圆钮之间只留 4px —— 搜索和添加是一组动作 */
+.fab-slot:first-of-type { margin-left: auto; }
+.fab-slot + .fab-slot { margin-left: -4px; }
 
 .dock-glass {
     background: var(--glass-bg);
@@ -170,12 +173,34 @@
     -webkit-tap-highlight-color: transparent;
     transition: transform .32s cubic-bezier(.22, 1, .36, 1), opacity .24s ease;
 }
-.fab-add.is-hidden {
-    transform: translateX(calc(100% + 24px));
+/* 隐藏时两颗钮作为一个整体滑同一段距离 —— 距离按左面那颗（搜索）算：
+   它要完全滑出屏幕需要 ~112px，200%+30 = 134px 才干净；
+   如果各滑各的 100%+24，搜索只走 76px，会半截停在屏幕右缘 */
+.fab-add.is-hidden,
+.fab-search.is-hidden {
+    transform: translateX(calc(200% + 30px));
     opacity: 0;
     pointer-events: none;
 }
-.fab-add .icon { width: 22px; height: 22px; stroke-width: 2.3; }
+.fab-add .icon { width: 22px; height: 22px; }
+
+/* 搜索圆钮：和加号同一颗玻璃圆、同一支全亮白 —— 它们是一组动作，
+   亮度不一致会像两种状态；图标粗度由加粗版符号（#i-search-strong）保证 */
+.fab-search {
+    position: absolute;
+    inset: 0;
+    width: var(--dock-h);
+    height: var(--dock-h);
+    border-radius: 50%;
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .32s cubic-bezier(.22, 1, .36, 1), opacity .24s ease;
+}
+.fab-search .icon { width: 19px; height: 19px; }
 
 @media (max-width: 400px) {
     .tab { min-width: 66px; padding: 0 10px; }
@@ -187,7 +212,7 @@
     left: 50%;
     bottom: calc(100% + 14px);
     z-index: 140;
-    width: 262px;
+    width: min(330px, calc(100vw - 24px));
     max-height: min(58vh, 380px);
     padding: 6px;
     overflow-y: auto;
@@ -427,7 +452,9 @@
     display: flex;
     flex-direction: column;
     gap: 9px;
-    padding: 10px 6px 2px;
+    /* 14px 与卡片内边距同值：页头文字与卡片内的「平均累计 / 胜率」落在同一条
+       左右基准线上（容器 4px + 14px = 离屏 18px），页面才有一条完整的栅格 */
+    padding: 10px 14px 2px;
 }
 .view-eyebrow {
     color: var(--text-tertiary);
@@ -532,7 +559,9 @@
 /* -4.5px = 右内边距(6.5) - 环(1.5) */
 .card-badge + .card-badge { margin-left: -4.5px; }
 
-/* 四档四色（正向）。反向不出现标签，配色只给统计卡的家族色用 */
+/* 五档五色（正向）。反向不出现标签，配色只给统计卡的家族色用 */
+.card-badge.lv-D2,
+.row-badge.lv-D2 { background: var(--lv-d2); color: var(--lv-ink); }
 .card-badge.lv-D3,
 .row-badge.lv-D3 { background: var(--lv-d3); color: var(--lv-ink); }
 .card-badge.lv-D5,
@@ -797,13 +826,31 @@
     gap: 10px;
     min-width: 0;
 }
-.mini-chart {
-    width: 100%;
-    height: 30px;
+/* 股价：最新收盘价。原来这里的迷你走势图在方寸之间读不出趋势，
+   换成一个明确的数字 —— 默认就是收盘价，D15 截止后停在截止日那天 */
+.stock-price {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
     min-width: 0;
-    overflow: visible;
 }
-.chart-placeholder { display: block; width: 100%; height: 1px; }
+.stock-price-val {
+    /* 颜色不写死：涨跌色类（.text-up/.text-down）由 base.css 全局给出，
+       JS 按当日涨跌挂类，平盘继承默认字色 */
+    font-family: var(--font-num-sm);
+    font-size: 16.5px;
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+}
+.stock-price-label {
+    color: var(--text-tertiary);
+    font-size: 9.5px;
+    line-height: 1.2;
+    letter-spacing: .08em;
+}
 
 /* 今日 / 累计：左右两列，每列「数字在上、字段在下」 */
 .performance {
@@ -928,7 +975,8 @@
     align-items: center;
     gap: 7px;
     margin-bottom: 6px;
-    padding: 0 4px;
+    /* 与 .view-head / 卡片内边距同一个基准：离屏 18px */
+    padding: 0 14px;
     min-width: 0;
 }
 .stats-dot {
@@ -1097,7 +1145,9 @@
 }
 .level-figure {
     display: flex;
-    align-items: baseline;
+    /* 大数字的底要咬住右侧最下面那行「样本 N」，而不是百分比那行：
+       基线对齐咬的是第一个行盒，会把大数字吊在半空 */
+    align-items: flex-end;
     justify-content: space-between;
     gap: 6px;
     min-width: 0;
@@ -1111,19 +1161,25 @@
     letter-spacing: var(--tracking-display);
     font-variant-numeric: tabular-nums;
 }
-.level-unit {
-    margin-left: 2px;
-    color: var(--text-secondary);
-    font-size: 10.5px;
-    font-weight: 400;
-    letter-spacing: .02em;
-}
 .level-rate {
     flex: none;
+    /* 百分比在上、样本数在下：分母不标出来，只数和百分比看起来就是两个对不上的数 */
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
     color: var(--text-tertiary);
     font-family: var(--font-num-sm);
-    font-size: 11px;
     letter-spacing: .01em;
+}
+.level-rate-val {
+    font-size: 11px;
+    line-height: 1;
+}
+.level-rate-sample {
+    font-size: 9px;
+    line-height: 1;
+    letter-spacing: .02em;
 }
 .level-bar {
     display: block;
@@ -1144,14 +1200,6 @@
 .level-card.is-down .level-bar-fill { background: var(--color-down); }
 .level-card.is-zero .level-num { color: var(--text-tertiary); }
 .level-card.is-zero .level-rate { color: #5E5E63; }
-
-.stats-note {
-    padding: 0 6px;
-    color: var(--text-tertiary);
-    font-size: 10.5px;
-    line-height: 1.7;
-    letter-spacing: .01em;
-}
 
 /* ================= Toast ================= */
 .toast-host {
@@ -1208,6 +1256,10 @@
 /* ================= 小屏兜底 ================= */
 @media (max-width: 360px) {
     :root { --perf-col: 126px; --page-gutter: 6px; }
+    /* 窄屏上卡片内边距收成 12px，页头 / 节头 / 极值卡跟着落到同一条 18px 基准线上 */
+    .view-head { padding-inline: 12px; }
+    .stats-section-head { padding-inline: 12px; }
+    .ext-card { padding-inline: 12px; }
     .toolbar { padding-left: 10px; padding-right: 10px; }
     .date-pill { gap: 6px; padding: 0 12px; font-size: 14px; }
     .date-pill .icon { width: 17px; height: 17px; }
@@ -1220,7 +1272,7 @@
         --fs-count: 26px;
         --fs-stat: 40px;
     }
-    .view-head { padding-left: 4px; padding-right: 4px; gap: 7px; }
+    .view-head { padding-left: 12px; padding-right: 12px; gap: 7px; }
     .view-title-row { gap: 8px; }
     .fav-sort-btn { padding: 0 9px; font-size: 11px; }
     .fav-card.stock-row { padding: 13px 14px; min-height: 86px; }
@@ -1242,17 +1294,17 @@
     .level-rule { font-size: 10px; }
     .stats-grid { gap: 8px; }
     .stock-row {
-        /* 320 上走势图已经藏了，右列只剩两个百分比，不需要 1.48 的份；
-           把宽度让给「名称 + 四档标签」这一侧 */
+        /* 320 上股价已经藏了，右列只剩两个百分比，不需要 1.48 的份；
+           把宽度让给「名称 + 档位标签」这一侧 */
         grid-template-columns: minmax(0, 1.12fr) minmax(0, 1.28fr);
         gap: 8px;
         padding-left: 14px;
         padding-right: 14px;
     }
-    /* 320 上走势图只剩 28px 宽，方寸之间读不出趋势；
+    /* 320 上股价一列已经没有横着放的空间；
        直接收掉，把宽度让给「名称 + 代码 · 追踪 N 天」和两个涨跌幅 */
     .track-summary { grid-template-columns: minmax(0, 1fr); gap: 0; }
-    .mini-chart { display: none; }
+    .stock-price { display: none; }
     .performance { gap: 6px; }
     .card-perf { gap: 6px; }
     .perf-val { font-size: 13px; }
@@ -1266,7 +1318,6 @@
     .row-badge { height: 12px; padding: 0 4px 0 1.5px; font-size: 7px; }
     .row-badge:last-child { padding-right: 1.5px; }
     .row-badge + .row-badge { margin-left: -2.5px; }
-    .mini-chart { height: 44px; }
 }
 
 /* ================= 空态卡片（当前分组还没有推荐时） ================= */

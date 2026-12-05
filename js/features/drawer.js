@@ -25,6 +25,18 @@
     var pctFrom = quote.pctFrom;
     var basePrice = quote.basePrice;
 
+    /* 股价格：这一天的实际收盘价（元），后面四格是它相对前收的百分比。
+       颜色跟「收盘」格同一支笔：涨红跌绿，一套体系 */
+    function priceCell(record, base) {
+        var price = record && typeof record.price === 'number' && isFinite(record.price) ? record.price : null;
+        var pct = price === null ? null : pctFrom(price, base);
+        return '<div class="tl-cell">'
+            + '<span class="tl-label">股价</span>'
+            + '<span class="tl-value ' + quote.trendClass(pct) + '">'
+            + (price === null ? util.NO_DATA : price.toFixed(2)) + '</span>'
+            + '</div>';
+    }
+
     function cellHtml(label, value, base) {
         var pct = pctFrom(value, base);
         return '<div class="tl-cell">'
@@ -67,6 +79,7 @@
                 /* 四格是「当天这根 K 线相对前收的位置」，与右上「当日」同口径。
                    最后一格给收盘价而不是昨收 —— 昨收是它的分母，写出来恒为 0.00%。 */
                 + '<div class="tl-grid">'
+                + priceCell(record, base)
                 + cellHtml('开盘', record.open, base)
                 + cellHtml('最高', record.high, base)
                 + cellHtml('最低', record.low, base)

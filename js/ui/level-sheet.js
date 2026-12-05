@@ -104,7 +104,8 @@
         badgeEl.className = 'stats-sheet-badge lv-' + level.key;
         badgeEl.textContent = level.key;
         titleEl.textContent = (level.family === 'down' ? '反向达标 · ' : '正向达标 · ') + level.key;
-        subEl.textContent = level.rule + ' · 命中 ' + hits.length + ' / ' + sample + ' 只';
+        subEl.textContent = level.rule + ' · 达标 ' + hits.length + ' / 样本 ' + sample + ' 只'
+            + (list.length > sample ? ' · 全组 ' + list.length : '');
 
         listEl.innerHTML = hits.length
             ? hits.map(function (item) { return rowHtml(item.stock, level, item.gain); }).join('')

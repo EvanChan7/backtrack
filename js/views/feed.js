@@ -75,6 +75,8 @@
             + '</span>';
     }
 
+    /* 最新收盘价取自 quote.lastPriceOf（列表行与检索卡共用） */
+
     /* ---------------- 单行 ----------------
        外层是左滑容器：内容层负责位移，删除按钮永远躺在右侧被内容压着。
        role/tabindex 仍在 .stock-row 上，键盘与读屏行为不变。 */
@@ -82,7 +84,7 @@
         var m = quote.returnsOf(stock);
         var todayClass = quote.trendClass(m.today);
         var cumulativeClass = quote.trendClass(m.cumulative);
-        var spark = BT.sparkline.render(stock.track, stock.id);
+        var price = quote.lastPriceOf(stock);
         var isFav = extraClass === 'fav-card';
         var name = util.escapeHTML(stock.name || '未命名标的');
         /* 走完 D15 就不再收录，「今日」那一格其实是截止日 D15 的涨跌。
@@ -111,7 +113,12 @@
             + '<div class="stock-meta">' + metaText(stock, m) + '</div>'
             + '</div>'
             + '<div class="track-summary">'
-            + (spark || '<span class="chart-placeholder" aria-hidden="true"></span>')
+            + '<div class="stock-price">'
+            /* 股价与涨跌同一套色：当日上涨红、下跌绿、平盘中性 */
+            + '<span class="stock-price-val ' + quote.trendClass(m.today) + '">'
+            + (price === null ? util.NO_DATA : price.toFixed(2)) + '</span>'
+            + '<span class="stock-price-label">股价</span>'
+            + '</div>'
             + '<div class="performance">'
             + '<div class="perf-cell">'
             + '<span class="perf-val ' + todayClass + '">' + util.formatPercent(m.today) + '</span>'

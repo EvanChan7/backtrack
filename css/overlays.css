@@ -181,7 +181,9 @@
 
 .drawer-header {
     flex: 0 0 auto;
-    padding: 25px 18px 17px;
+    /* 横向 16px = 时间轴容器 4px + 卡片内边距 12px：
+       名称 / 收藏按钮 / 三个指标与下面的「股价」标签共用同一条栅格线 */
+    padding: 25px 16px 17px;
     background: var(--bg-surface);
 }
 .header-top {
@@ -285,7 +287,8 @@
 .table-container {
     flex: 1;
     min-height: 0;
-    padding: 20px 18px 24px;
+    /* 卡片离屏幕边缘 4px：横向空间给足，五格才放得开 */
+    padding: 20px 4px 24px;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
@@ -293,13 +296,10 @@
 .table-container::-webkit-scrollbar { display: none; }
 
 /* ---------------- 时间轴 ----------------
-   轴线是连续的：每天用一条 ::after 线段从自身顶端贯通到底端（含下边距），
-   与下一天的线段首尾相接，因此不会像 border-left 那样被间距切成虚线。
-   圆点中心与轴线严格落在同一条竖线上（绝对 x = 6.5px）。
-   层级：::after 在下、::before（圆点）在上，线不会穿过圆点。 */
+   竖直轴线已去掉：圆点加连线只占地方不提供信息，
+   日期胶囊（D0/D1/…）本身就是顺序，卡片直接铺满整行。 */
 .timeline {
     position: relative;
-    padding-left: 20px;
 }
 .timeline-day {
     position: relative;
@@ -307,34 +307,6 @@
 }
 .timeline-day:last-child { padding-bottom: 0; }
 
-/* 行高 24px：圆点 7px，top = (24 - 7) / 2 = 8.5px，
-   圆心落在 12px —— 正好是日期那一行的垂直中心 */
-.timeline-day::before {
-    content: "";
-    position: absolute;
-    left: -17px;
-    top: 8.5px;
-    z-index: 1;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #5A5A5E;
-}
-.timeline-day::after {
-    content: "";
-    position: absolute;
-    left: -14px;
-    top: 0;
-    bottom: 0;
-    z-index: 0;
-    width: 1px;
-    background: #3A3A3C;
-}
-/* 线段两端各自贴住首尾圆点的边缘，不多出一截 */
-.timeline-day:first-child::after { top: 8px; }
-.timeline-day:last-child::after { bottom: auto; height: 12px; }
-
-.timeline-day.day0::before { background: var(--text-primary); }
 .timeline-day.day0 .tl-date { color: var(--text-primary); font-weight: 500; }
 
 .tl-header {
@@ -344,6 +316,9 @@
     gap: 12px;
     min-height: 24px;
     margin-bottom: 8px;
+    /* 日期与「收盘累计」对到卡内数字的栅格线上（容器 4px + 这里 12px = 16px），
+       卡片本身仍然贴到离屏 4px —— 头部窄一档，卡片才透气 */
+    padding: 0 12px;
 }
 .tl-meta { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .tl-date {
@@ -406,13 +381,12 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 四列等宽：标签与数值上下紧挨、同列同 x，
-   不会再出现「今开 …… 21.22」这种跨半行的错觉 */
+/* 五列等宽：股价 + 开/高/低/收。标签与数值上下紧挨、同列同 x */
 .tl-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-    padding: 12px 14px 13px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px 12px 13px;
     border-radius: 14px;
     background: var(--bg-surface);
 }
@@ -1161,4 +1135,216 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     .tl-grid { gap: 6px; padding: 11px 10px 12px; }
     .tl-value { font-size: 13px; }
     .drawer-days { font-size: 10px; }
+}
+
+/* ================= 组内检索（Dock 放大镜唤起的全屏覆盖层） ================= */
+.search-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-base);
+    padding: calc(max(10px, var(--safe-t)) + 10px) 16px 0;
+    max-width: 552px;
+    margin: 0 auto;
+    opacity: 0;
+    transform: translateY(14px);
+    pointer-events: none;
+    transition: opacity .22s var(--ease), transform .22s var(--ease);
+}
+.search-layer.open {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+}
+
+/* 顶栏：玻璃输入框 + 取消。输入框吃到焦点后 iOS 会自己拉起键盘 */
+.search-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 46px;
+    flex: none;
+}
+.search-bar .icon {
+    width: 17px;
+    height: 17px;
+    flex: none;
+    margin-left: 13px;
+    color: var(--text-tertiary);
+}
+.search-bar input {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 4px;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 15.5px;
+    font-weight: 500;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.search-bar input::-webkit-search-cancel-button { display: none; }
+.search-bar input::placeholder { color: var(--text-tertiary); font-weight: 400; }
+.search-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .12);
+    color: var(--text-secondary);
+}
+.search-clear .icon { width: 11px; height: 11px; margin: 0; }
+.search-cancel {
+    flex: none;
+    padding: 0 2px 0 10px;
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 500;
+}
+
+.search-meta {
+    flex: none;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    padding-left: 15px;
+    color: var(--text-tertiary);
+    font-size: 11.5px;
+}
+
+/* 结果列表：复用列表行的左右结构，但不带左滑壳 —— 检索是只读视图 */
+.search-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 0 calc(var(--dock-h) + var(--dock-offset) + 18px);
+    -webkit-overflow-scrolling: touch;
+}
+.search-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 56px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    border-radius: 16px;
+    background: var(--bg-surface);
+    text-align: left;
+    transition: background .15s var(--ease);
+}
+.search-item:active { background: rgba(255, 255, 255, .07); }
+.si-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.si-name {
+    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.si-sub {
+    color: var(--text-tertiary);
+    font-size: 11px;
+    font-family: var(--font-num-sm);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 股价列：与列表行同一套排版语言 —— 数字随当日涨跌着色（.text-up/.text-down
+   由 base.css 全局给出，这里不写 color），下方一行小字说明这一列是什么 */
+.si-price {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+}
+.si-price-val {
+    font-family: var(--font-num);
+    font-size: 14.5px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+}
+.si-price-label {
+    color: var(--text-tertiary);
+    font-size: 9.5px;
+    letter-spacing: .04em;
+}
+
+/* 分节：节头一次说清「哪个分组 · 哪天录入的」，卡片就不用每张都重复 */
+.search-section { margin-bottom: 14px; }
+.search-section:last-child { margin-bottom: 0; }
+.search-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px 7px;
+}
+.sh-group {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .01em;
+}
+.sh-meta {
+    min-width: 0;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    font-family: var(--font-num-sm);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.si-perf {
+    flex: none;
+    display: flex;
+    gap: 16px;
+}
+.si-val {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    font-family: var(--font-num);
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+.si-val i {
+    font-style: normal;
+    font-family: var(--font-num-sm);
+    font-size: 9.5px;
+    font-weight: 400;
+    color: var(--text-tertiary);
+}
+.search-empty {
+    padding: 72px 0 0;
+    text-align: center;
+    color: var(--text-tertiary);
+    font-size: 13px;
 }

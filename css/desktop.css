@@ -180,18 +180,21 @@
        间距只改 --stats-gap 一处：网格与极值卡同时跟着变，不会一大一小。 */
     .stats-section { --stats-gap: 12px; }
     .stats-grid { max-width: 764px; margin-inline: auto; }
-    .stats-grid--kpi,
-    .stats-grid--levels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    /* 概览固定四张卡；档位卡现在是五档（D2–D15），一行放五个 */
+    .stats-grid--kpi { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .stats-grid--levels { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .kpi-card { padding: 15px 18px 16px; }
     .kpi-value { font-size: 28px; }
+    /* 桌面端卡片内边距是 18px，页头与节头跟着落到同一条基准线上 */
+    .view-head { padding-inline: 18px; }
+    .stats-section-head { padding-inline: 18px; }
     /* 宽度 100% 是必需的：只写 max-width + auto margin 时，
        flex 的自动外边距会取消拉伸，卡片会缩成内容宽度居中 */
     .ext-card { width: 100%; max-width: 764px; margin-inline: auto; }
     .ext-row { height: 46px; }
     .level-card { padding: 15px 18px 16px; }
     .level-num { font-size: 36px; }
-    .stats-section-head,
-    .stats-note { max-width: 776px; margin-inline: auto; }
+    .stats-section-head { max-width: 776px; margin-inline: auto; }
     /* 明细面板在桌面端不贴底：居中浮起一张圆角卡，高度不超过视口的 76%。
        仍旧只用 translateY 做进出场 —— 水平居中交给父级的 flex，别再叠 translate(-50%)。 */
     .stats-sheet-panel {

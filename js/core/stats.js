@@ -14,6 +14,7 @@
     var quote = BT.quote;
 
     var UP_LEVELS = [
+        { id: 'up:D2', key: 'D2', family: 'up', day: 2, threshold: 2, range: 'D0–D2', rule: '收盘 > +2%' },
         { id: 'up:D3', key: 'D3', family: 'up', day: 3, threshold: 5, range: 'D0–D3', rule: '收盘 > +5%' },
         { id: 'up:D5', key: 'D5', family: 'up', day: 5, threshold: 10, range: 'D0–D5', rule: '收盘 > +10%' },
         { id: 'up:D10', key: 'D10', family: 'up', day: 10, threshold: 15, range: 'D0–D10', rule: '收盘 > +15%' },
@@ -21,6 +22,7 @@
     ];
 
     var DOWN_LEVELS = [
+        { id: 'down:D2', key: 'D2', family: 'down', day: 2, threshold: -2, range: 'D0–D2', rule: '收盘 < -2%' },
         { id: 'down:D3', key: 'D3', family: 'down', day: 3, threshold: -5, range: 'D0–D3', rule: '收盘 < -5%' },
         { id: 'down:D5', key: 'D5', family: 'down', day: 5, threshold: -10, range: 'D0–D5', rule: '收盘 < -10%' },
         { id: 'down:D10', key: 'D10', family: 'down', day: 10, threshold: -15, range: 'D0–D10', rule: '收盘 < -15%' },

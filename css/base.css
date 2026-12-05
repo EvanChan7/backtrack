@@ -164,8 +164,10 @@ img, svg { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    /* 滑动指示器和「+」的位移是导航反馈，保留动效；其余动效照常降级 */
-    *:not(.tab-glider):not(.fab-add), *::before, *::after {
+    /* 滑动指示器与右下角两颗圆钮（搜索/添加）的位移是导航反馈，保留动效；
+       其余动效照常降级。新按钮进 Dock 时记得同步进这个白名单，
+       否则减弱动态环境下它会瞬移（搜索钮就栽过这一跤）。 */
+    *:not(.tab-glider):not(.fab-add):not(.fab-search), *::before, *::after {
         scroll-behavior: auto !important;
         transition-duration: .01ms !important;
         transition-delay: 0s !important;

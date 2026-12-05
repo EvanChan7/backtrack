@@ -109,6 +109,20 @@
     }
 
     /**
+     * 最新收盘价：track 从前往后走，取最后一个有效收盘。
+     * D15 截止后不再拉行情，这里自然停在截止日那天的收盘价上。
+     * 列表行与检索卡共用这一支笔，两处数字不会打架。
+     */
+    function lastPriceOf(stock) {
+        var track = stock && Array.isArray(stock.track) ? stock.track : [];
+        for (var i = track.length - 1; i >= 0; i--) {
+            var record = track[i];
+            if (record && isNum(record.price) && Number(record.price) > 0) return Number(record.price);
+        }
+        return null;
+    }
+
+    /**
      * 某一根 K 线的「日内基准」= 该交易日的前收盘价。
      * 优先取记录自带的 prevClose；缺失时退回它前面最近一条有效收盘。
      * 详情页四格（开盘/最高/最低/收盘）与最高累计共用这一个基准，
@@ -288,6 +302,7 @@
         basePrice: basePrice,
         pctFrom: pctFrom,
         sessionBase: sessionBase,
+        lastPriceOf: lastPriceOf,
         highCumLedger: highCumLedger,
         highCumSum: highCumSum,
         printHighCum: printHighCum,

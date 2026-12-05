@@ -79,7 +79,8 @@
 
     /* ---------------- 档位卡 ----------------
        一张卡只有三级信息：档位 + 门槛（小字）→ 只数（大数字）→ 命中条。
-       右侧百分比 = 达标只数 / 已走到该天数的样本，分母不包含「还没到那天」的标的。
+       右侧百分比 = 达标只数 / 样本，样本数就标在百分比下面 ——
+       不标出来，127 只配 43% 看起来就是算错了（127/330 明明是 38.5%）。
        整格可点：点开从底部升起这一档的明细列表。0 只的格子退成只读，
        点开一个空列表等于让人白点一次，不如干脆不给可点的暗示。 */
     function cardHtml(level, tally) {
@@ -93,15 +94,18 @@
             + ' data-key="' + util.escapeHTML(level.key) + '"'
             + (tally.count ? '' : ' disabled')
             + ' aria-label="' + util.escapeHTML(level.key + ' ' + level.rule + '，'
-                + tally.count + ' 只达标，点击查看明细') + '">'
+                + tally.count + ' 只达标，样本 ' + tally.sample + ' 只，点击查看明细') + '">'
             + '<span class="level-head">'
             + '<span class="level-key">' + util.escapeHTML(level.key) + '</span>'
             + '<span class="level-rule">' + util.escapeHTML(level.rule) + '</span>'
             + '</span>'
             + '<span class="level-figure">'
             /* 只数与单位同处一个行盒，基线才咬得住（不同字体族也不飘） */
-            + '<span class="level-num">' + tally.count + '<span class="level-unit">只</span></span>'
-            + '<span class="level-rate">' + rateText + '</span>'
+            + '<span class="level-num">' + tally.count + '</span>'
+            + '<span class="level-rate">'
+            + '<span class="level-rate-val">' + rateText + '</span>'
+            + '<span class="level-rate-sample">样本 ' + tally.sample + '</span>'
+            + '</span>'
             + '</span>'
             + '<span class="level-bar"><span class="level-bar-fill" style="width:' + width.toFixed(1) + '%"></span></span>'
             + '</button>';
@@ -126,7 +130,15 @@
     }
 
     function render() {
-        /* 重渲染（切分组 / 切页）时先把明细面板收掉：
+        /* 统计口径（不给用户看，记在这里备查）：
+           1. 全部以推荐日（D0）收盘价为基准；追踪到 D15 截止，之后不再收录行情。
+           2. 档位卡百分比 = 达标只数 ÷ 样本；样本（标在百分比下方）是已走到该天数
+              且有真实收盘价的股票，还没走到那天的既不算达标也不进分母。
+           3. 正向看涨过门槛，反向看跌过门槛；点档位卡看达标名单。
+           4. 「最高累计」= D1…D15 每天四格里「最高%」（最高价 / 当日前收 - 1）
+              逐个相加，不复利、不折算，衡量「每天冲高那一截叠起来有多厚」，
+              不是到手收益。
+           重渲染（切分组 / 切页）时先把明细面板收掉：
            它里面装的是上一个分组的数据，留着就会说谎 */
         if (BT.levelSheet) BT.levelSheet.close();
 
@@ -159,11 +171,6 @@
             + overviewHtml(core.summaryOf(stocks))
             + sectionHtml('up', stocks)
             + sectionHtml('down', stocks)
-            + '<p class="stats-note">以推荐日（D0）收盘价为基准，只有走到对应天数且有真实收盘价的股票才进分母；'
-            + '右侧百分比是该档达标只数占样本的比例。正向看涨过门槛，反向看跌过门槛，'
-            + '点任意一档可以看到达标的股票名单。追踪到 D15 截止，之后不再收录行情。'
-            + '「最高累计」就是把 D1…D15 每天四格里那个「最高%」（最高价 / 当日前收 - 1）'
-            + '逐个加起来，不复利、不折算。它衡量「每天冲高那一截叠起来有多厚」，不是到手收益。</p>'
             + '</div>';
     }
 

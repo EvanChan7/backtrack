@@ -44,7 +44,7 @@
         var active = group.id === store.activeGroupId();
         var system = store.isSystemGroup(group.id);
 
-        /* 系统组（收藏）不给改名/删除，但仍占住两个图标位，避免右侧只数换位；
+        /* 系统组（收藏）不给复制/改名/删除，但仍占住三个图标位，避免右侧只数换位；
            普通分组只剩一个时不给删除按钮（分组至少要留一个）。 */
         var del = system || groups().length <= 1
             ? '<span class="grp-ico is-ph" aria-hidden="true"></span>'
@@ -56,6 +56,11 @@
             : '<button class="grp-ico" type="button" data-act="rename"'
                 + ' aria-label="重命名「' + esc(group.name) + '」" title="重命名">'
                 + '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button>';
+        var copy = system
+            ? '<span class="grp-ico is-ph" aria-hidden="true"></span>'
+            : '<button class="grp-ico" type="button" data-act="copy"'
+                + ' aria-label="复制「' + esc(group.name) + '」" title="复制分组（组内记录一并复制）">'
+                + '<svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>';
 
         return '<div class="grp-row' + (active ? ' active' : '') + (system ? ' is-system' : '')
             + '" data-gid="' + esc(group.id) + '"'
@@ -66,6 +71,7 @@
             /* 只数固定占位：空组显示 0，行与行之间的数字列才不会左右跳 */
             + '<span class="grp-n">' + count + '</span>'
             + '</button>'
+            + copy
             + rename
             + del
             + '</div>';
@@ -100,7 +106,7 @@
 
         return '<div class="grp-confirm grp-confirm--import">'
             + '<p class="grp-ctitle">' + esc(line) + '</p>'
-            /* 三行以内必须说完：面板最宽只有 320 屏的 262px，
+            /* 三行以内必须说完：面板最宽 330px（320 屏上约 296px），
                多一个字就会折出孤字行，比少说一句难看得多 */
             + '<p class="grp-csub">' + esc(name) + ' · 本地已有 ' + store.totalRecords() + ' 条'
             + '<br>合并只补新的，覆盖整份替换</p>'
@@ -288,6 +294,21 @@
                 return;
             }
             if (act === 'rename') { edit = { kind: 'rename', id: gid }; focusInput = true; rebuild(); return; }
+            if (act === 'copy') {
+                var copy = store.duplicateGroup(gid);
+                if (copy) {
+                    /* 复制完直接落到新组：用户复制多半就是想在新组里改，
+                       让他自己再去菜单里翻一遍等于多做一步 */
+                    store.setActiveGroup(copy.id);
+                    store.persist(false);
+                    rebuild();
+                    if (BT.app) BT.app.render({ scrollActive: true });
+                    util.showToast('已复制为「' + copy.name + '」并切换');
+                } else {
+                    util.showToast('复制失败，组名放不下了');
+                }
+                return;
+            }
             if (act === 'remove') { confirmId = gid; rebuild(); return; }
             if (act === 'del-cancel') { confirmId = ''; rebuild(); return; }
             if (act === 'del-ok') {

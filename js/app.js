@@ -62,6 +62,7 @@
         var statsBtn = util.el('statsTab');
         var groupBtn = util.el('groupBtn');
         var fab = util.el('fabAdd');
+        var searchBtn = util.el('searchBtn');
 
         if (statsBtn) {
             statsBtn.classList.toggle('active', tab === 'stats');
@@ -72,6 +73,7 @@
             groupBtn.setAttribute('aria-selected', tab === 'feed' ? 'true' : 'false');
         }
         if (fab) fab.classList.toggle('is-hidden', tab !== 'feed');
+        if (searchBtn) searchBtn.classList.toggle('is-hidden', tab !== 'feed');
         syncGlider();
     }
 
@@ -182,6 +184,7 @@
         BT.importer.bindEvents();
         BT.sidebar.bindEvents();
         BT.groups.bindEvents();
+        BT.search.bindEvents();
         BT.feed.bindEvents();
         BT.stats.bindEvents();
         bindGlobalEvents();

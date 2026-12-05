@@ -438,6 +438,24 @@
         return group ? group.id : '';
     }
 
+    /** 全库扁平清单：{ stock, groupId, date }。
+        收藏组跳过 —— 收藏只是引用，原记录都在各自分组里，全局检索不需要重复项。 */
+    function allStocks() {
+        var out = [];
+        state.groups.forEach(function (group) {
+            if (isFavoritesGroup(group.id)) return;
+            var groupDb = state.db[group.id] || {};
+            Object.keys(groupDb).forEach(function (date) {
+                var list = groupDb[date];
+                if (!Array.isArray(list)) return;
+                list.forEach(function (stock) {
+                    out.push({ stock: stock, groupId: group.id, date: date });
+                });
+            });
+        });
+        return out;
+    }
+
     /** 组内标的只数（跨全部日期） */
     function countStocks(groupId) {
         if (isFavoritesGroup(groupId)) return favoriteStocks().length;
@@ -509,6 +527,48 @@
             refreshDates();
         }
         return true;
+    }
+
+    /** 复制分组：新组名 = 原名 + 【1】（被占用就往后数），组内记录整份深拷贝。
+        记录的 id 全部重新生成 —— 详情页、收藏都靠 id 寻址，两份记录不能共用一个地址。 */
+    function duplicateGroup(groupId) {
+        if (isSystemGroup(groupId)) return null;
+        var src = groupById(groupId);
+        if (!src) return null;
+
+        /* 组名最多 12 个字：先截短原名，再拼后缀，保证「【1】」完整可见 */
+        var name = '';
+        for (var i = 1; i <= 99; i++) {
+            var suffix = '【' + i + '】';
+            var candidate = src.name.slice(0, GROUP_NAME_MAX - suffix.length) + suffix;
+            if (!state.groups.some(function (group) { return group.name === candidate; })) {
+                name = candidate;
+                break;
+            }
+        }
+        if (!name) return null;
+
+        var group = {
+            id: 'g_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            name: name
+        };
+        state.groups.push(group);
+
+        var srcDb = state.db[groupId] || {};
+        var copyDb = {};
+        Object.keys(srcDb).forEach(function (date) {
+            var list = srcDb[date];
+            if (!Array.isArray(list)) return;
+            copyDb[date] = list.map(function (stock) {
+                var clone = JSON.parse(JSON.stringify(stock));
+                clone.id = util.makeId();
+                /* IndexedDB 不可用时的 localStorage 增量兜底也要能表达这次复制 */
+                pendingRecords.push({ groupId: group.id, date: date, stock: clone });
+                return clone;
+            });
+        });
+        state.db[group.id] = copyDb;
+        return group;
     }
 
     /* ---------------- 领域操作 ---------------- */
@@ -1064,10 +1124,12 @@
         activeGroupId: activeGroupId,
         activeDb: activeDb,
         activeStocks: activeStocks,
+        allStocks: allStocks,
         setActiveGroup: setActiveGroup,
         isFavoritesGroup: isFavoritesGroup,
         isSystemGroup: isSystemGroup,
         addGroup: addGroup,
+        duplicateGroup: duplicateGroup,
         renameGroup: renameGroup,
         removeGroup: removeGroup,
         countStocks: countStocks,
