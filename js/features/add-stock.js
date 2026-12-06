@@ -17,6 +17,10 @@
     var submitting = false;
     var identifyToken = 0;
     var kbdBound = false;
+    var kbdShift = 0;        // 当前已写入 --kbd-shift 的位移
+    var chaseTimer = 0;      // 键盘追帧循环的 rAF id
+    var chaseDeadline = 0;   // 追帧循环截止时间
+    var KEYBOARD_GAP = 8;    // 卡片底边与键盘上沿的目标间距
 
     /** 把 ISO 日期同时写进隐藏域和可见文案（提交逻辑仍只读 #inputDate.value） */
     function setDate(iso) {
@@ -42,26 +46,63 @@
         var input = util.el('inputStock');
         try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
         syncKeyboard();
+        chaseKeyboard(800);
+    }
+
+    function setShift(px) {
+        kbdShift = px;
+        sheet.style.setProperty('--kbd-shift', px.toFixed(1) + 'px');
     }
 
     /**
-     * 键盘弹起时把卡片顶上去。
-     * iOS Safari / WKWebView 的键盘不压缩 visualViewport 的布局视口，
-     * 但会缩小它的 height 并给出 offsetTop；据此算出被键盘吃掉的高度，
-     * 写进 --kbd-shift 让 .add-sheet 整体上移，卡片始终贴着键盘上沿。
+     * 键盘弹起时把卡片顶上去，底边始终落在「键盘上沿 - 8px」。
+     * iOS 26 Safari 的键盘只缩 visualViewport、不动布局视口（WebKit #304976），
+     * 且动画期间 resize/scroll 事件值滞后、不连续——只靠事件回调写一次位移，
+     * 卡片会停在半路。这里改成几何目标驱动：
+     *   键盘上沿（布局视口坐标）= vv.offsetTop + vv.height
+     *   卡片未位移时的底边 = rect.bottom + 当前位移（rect 含 transform，先还原）
+     * 卡片自身的 margin（8px + 底部安全区）已体现在 rect 里，
+     * 键盘上方统一留 KEYBOARD_GAP，安全区那截自动被抵消。
      */
     function syncKeyboard() {
         if (!sheet || !window.visualViewport) return;
         var vv = window.visualViewport;
-        var eaten = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-        sheet.style.setProperty('--kbd-shift', eaten.toFixed(1) + 'px');
+        var keyboardTop = vv.offsetTop + vv.height;
+        var baseBottom = sheet.getBoundingClientRect().bottom + kbdShift;
+        setShift(Math.max(0, baseBottom - keyboardTop + KEYBOARD_GAP));
+    }
+
+    /**
+     * 键盘动画约 300–400ms，期间 iOS 的事件值滞后且不连续。
+     * 触发后用 rAF 逐帧采样到截止时间，期间关掉 transform 过渡逐帧贴合，
+     * 结束后恢复过渡——卡片全程贴住键盘，不会先跳一下再归位。
+     */
+    function chaseKeyboard(ms) {
+        if (!sheet) return;
+        chaseDeadline = Math.max(chaseDeadline, Date.now() + ms);
+        sheet.classList.add('kbd-chasing');
+        if (chaseTimer) return;
+        (function step() {
+            syncKeyboard();
+            if (Date.now() < chaseDeadline) {
+                chaseTimer = requestAnimationFrame(step);
+            } else {
+                chaseTimer = 0;
+                sheet.classList.remove('kbd-chasing');
+            }
+        })();
     }
 
     function bindKeyboard() {
         if (kbdBound || !window.visualViewport) return;
         kbdBound = true;
-        window.visualViewport.addEventListener('resize', syncKeyboard);
-        window.visualViewport.addEventListener('scroll', syncKeyboard);
+        var onViewport = function () {
+            syncKeyboard();
+            chaseKeyboard(320);
+        };
+        window.visualViewport.addEventListener('resize', onViewport);
+        window.visualViewport.addEventListener('scroll', onViewport);
+        window.addEventListener('resize', onViewport, { passive: true });
     }
 
     function close() {
@@ -71,8 +112,13 @@
         if (dock) dock.classList.remove('add-open');
         util.el('inputStock').value = '';
         showHint('');
-        /* 键盘若还开着，先收起；位移归零，避免下次打开时卡片停在半空 */
-        if (sheet) sheet.style.setProperty('--kbd-shift', '0px');
+        /* 键盘若还开着，先停掉追帧循环并归零位移，避免下次打开时卡片停在半空 */
+        if (chaseTimer) { cancelAnimationFrame(chaseTimer); chaseTimer = 0; }
+        chaseDeadline = 0;
+        if (sheet) {
+            sheet.classList.remove('kbd-chasing');
+            setShift(0);
+        }
         try { util.el('inputStock').blur(); } catch (e) { /* 忽略 */ }
     }
 
@@ -180,8 +226,13 @@
         util.el('inputDateBtn').addEventListener('click', openPicker);
         util.el('btnConfirmAdd').addEventListener('click', function () { submit(this); });
 
+        // 键盘每次弹起都要重新追一遍（日期滚轮关闭后焦点回来时也会触发）
+        util.el('inputStock').addEventListener('focus', function () {
+            chaseKeyboard(800);
+        });
         // 离开输入框时做一次识别，用户能立刻确认「查到的是不是这只票」
         util.el('inputStock').addEventListener('blur', function () {
+            chaseKeyboard(500);
             var raw = this.value.trim();
             if (!raw || submitting) return;
             identify(raw).catch(function () { /* 提示已在 showHint 中给出 */ });

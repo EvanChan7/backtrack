@@ -536,11 +536,13 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     width: calc(100vw - 8px);
     max-width: 544px;
     margin: 0 4px calc(8px + var(--safe-b));
-    /* --kbd-shift 由 visualViewport 监听写入：键盘顶起多少，卡片就上移多少 */
-    transform: translate3d(0, var(--kbd-shift, 0px), 0);
+    /* --kbd-shift 由 JS 写入键盘吃掉的高度；取负才是向上顶起（translateY 正值是向下） */
+    transform: translate3d(0, calc(-1 * var(--kbd-shift, 0px)), 0);
     transition: transform .18s var(--ease-out);
     will-change: transform;
 }
+/* 键盘动画追帧期间关掉过渡，保证逐帧贴合键盘上沿 */
+.add-sheet.kbd-chasing { transition: none; }
 .add-card {
     overflow: hidden;
     border-radius: 22px;
@@ -1478,6 +1480,8 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
 }
 .add-cell--date {
     font-size: 16px;
+    /* 尾部图标盒右缘与下方相机图标统一：都距卡片右缘 8px，两条行的图标竖向对齐 */
+    padding-right: 8px;
 }
 .add-cell--stock {
     padding-right: 8px;
@@ -1518,5 +1522,6 @@ input.form-control:focus { border-color: rgba(10, 132, 255, .75); }
     transform: scale(.96);
 }
 
-/* 输入卡片缩至 56px 后，透明文件控件同步居中，避免 iOS 点按热区偏下 */
-.add-sheet .scan-file { top: 6px; }
+/* 输入卡片缩至 56px 后，透明文件控件对准相机按钮（按钮 40px 居中在 8–48px 区间，
+   44px 热区取 right 6px 才能盖住按钮并保持视觉居中），避免 iOS 点按热区偏移 */
+.add-sheet .scan-file { top: 6px; right: 6px; }
