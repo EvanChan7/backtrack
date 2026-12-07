@@ -46,7 +46,7 @@
     }
 
     function timelineHtml(track) {
-        var entry = entryPrice(track);   // 建仓价（D1 收盘价）：累计收益的 100%
+        var entry = entryPrice(track);   // 建仓价（建仓日收盘价）：累计收益的 100%
 
         /* 每天的日内基准（前收）由 quote.sessionBase 统一给出：
            四格里的「最高」与页头「最高累计」用的是同一个分母，
@@ -57,11 +57,10 @@
             var record = track[j] || {};
             if (!quote.isValidPrice(record)) continue;
 
-            /* D0 只是加入观察的那天，还没建仓；D1 才是买点的所在日。
-               所以 D0 行不显示「收盘累计」（没有持仓，无从算起），
-               D1 行标成建仓日 —— 它的「收盘」就是成本价。 */
-            var isWatch = (j === 0);
-            var isEntry = (j === 1);
+            /* 观察日（D0，除非它本身就是建仓日）还没建仓，不显示「收盘累计」；
+               建仓日（设置里 D0/D1/D2）那行标成建仓日 —— 它的「收盘」就是成本价。 */
+            var isEntry = (j === quote.entryDayIndex());
+            var isWatch = (j === 0 && !isEntry);
             var gain = isWatch ? null : pctFrom(record.price, entry);
             var base = quote.sessionBase(track, j);
             var dayIndex = 'D' + j;
@@ -149,7 +148,7 @@
         /* 最大回撤：按时间序维护历史峰值（最高价也参与），逐点算相对峰值的
            回撤后取最深 —— 口径见 core/quote.js 的 maxDrawdown。
            全程没跌破峰值时给 0.00%，不回填正数。
-           还没走到 D1（没建仓）时不给 0%，直接说清楚在等什么。 */
+           还没走到建仓日（没建仓）时不给 0%，直接说清楚在等什么。 */
         var drawdown = quote.maxDrawdown(metrics.track);
         var drawdownEl = util.el('statHighLow');
         if (drawdown === null) {

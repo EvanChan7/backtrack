@@ -131,7 +131,7 @@
         badgeEl.className = 'stats-sheet-badge ' + (isHigh ? 'lv-high' : 'lv-' + level.key);
         badgeEl.textContent = isHigh ? level.badge : level.key;
         titleEl.textContent = (level.family === 'down' ? '反向达标 · '
-            : isHigh ? 'D2 盘中最高 · ' : '正向达标 · ')
+            : isHigh ? '次日盘中最高 · ' : '正向达标 · ')
             + (isHigh ? level.badge : level.key);
         subEl.textContent = level.rule + ' · 达标 ' + hits.length + ' / 样本 ' + sample + ' 只'
             + (list.length > sample ? ' · 全组 ' + list.length : '');

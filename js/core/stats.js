@@ -4,11 +4,12 @@
    三个维度，全部围绕「建仓价」这一个基准：
      收盘正向（up）   : D2 > +2% / D3 > +5% / D5 > +10% / D10 > +15% / D15 > +20%
      收盘反向（down） : D2 < -2% / D3 < -5% / D10 < -15% / D15 < -20%
-     盘中最高（high） : D2 盘中最高价 ≥ +2%…+7%（六档，冲高浮盈峰值）
-   track 的下标就是 D0/D1/D2…：D0 是加入观察的那一天，
-   D1 才是真正的建仓日（按当天收盘价买入），所以基准价 = D1 的收盘价。
+     盘中最高（high） : 建仓日次日的盘中最高价 ≥ +2%…+7%（六档，冲高浮盈峰值）
+   track 的下标就是 D0/D1/D2…：D0 是加入观察的那一天。
+   建仓日可在设置里指定为 D0 / D1 / D2（默认 D1），
+   基准价 = 建仓日的收盘价；「次日」= 建仓日的下一个交易日。
    D 编号按「观察日起第几天」不变，只是分母换成了建仓价。
-   high 看的是当天最高价相对建仓价的涨幅（quote.highGainAt），
+   high 看的是次日最高价相对建仓价的涨幅（quote.highGainAt），
    和收盘不是一回事：同一个 D2 收盘 -1% 但盘中冲到 +6%，仍算 high 达标。
    数据不足（还没走到那天 / 那天没有有效价）时既不算达标也不进分母，
    绝不补 0 冒充「没达标」。
@@ -34,32 +35,37 @@
         { id: 'down:D15', key: 'D15', family: 'down', day: 15, threshold: -20, range: 'D1–D15', rule: '收盘 < -20%' }
     ];
 
-    /* D2 盘中最高涨幅：≥ 2%…7% 六档。
-       门槛是「大于等于」（用户口径「D2最高涨幅≥2%」），与收盘维度的严格大于不同。 */
-    var HIGH_LEVELS = [2, 3, 4, 5, 6, 7].map(function (threshold) {
-        return {
-            id: 'high:D2h' + threshold,
-            key: 'D2',
-            family: 'high',
-            metric: 'high',
-            day: 2,
-            threshold: threshold,
-            gte: true,
-            range: 'D1–D2',
-            rule: '最高 ≥ +' + threshold + '%',
-            badge: '+' + threshold + '%'
-        };
-    });
+    /* 建仓日次日的盘中最高涨幅：≥ 2%…7% 六档。
+       「次日」跟着建仓日设置走：建仓 D1 → 次日 D2；建仓 D2 → 次日 D3。
+       门槛是「大于等于」（用户口径「次日最高涨幅≥2%」），与收盘维度的严格大于不同。 */
+    function highLevels() {
+        var entryDay = quote.entryDayIndex();
+        var day = entryDay + 1;
+        return [2, 3, 4, 5, 6, 7].map(function (threshold) {
+            return {
+                id: 'high:D' + day + 'h' + threshold,
+                key: 'D' + day,
+                family: 'high',
+                metric: 'high',
+                day: day,
+                threshold: threshold,
+                gte: true,
+                range: 'D' + entryDay + '–D' + day,
+                rule: 'D' + day + ' 最高 ≥ +' + threshold + '%',
+                badge: '+' + threshold + '%'
+            };
+        });
+    }
 
     function levelsFor(family) {
         if (family === 'down') return DOWN_LEVELS;
-        if (family === 'high') return HIGH_LEVELS;
+        if (family === 'high') return highLevels();
         return UP_LEVELS;
     }
 
     /** 按 id 取档位：卡片的 data-id 是唯一入口（同一维度里 key 会重复，不能用 key 找） */
     function levelById(id) {
-        var all = UP_LEVELS.concat(DOWN_LEVELS, HIGH_LEVELS);
+        var all = UP_LEVELS.concat(DOWN_LEVELS, highLevels());
         for (var i = 0; i < all.length; i++) {
             if (all[i].id === id) return all[i];
         }
@@ -221,7 +227,8 @@
     BT.statsCore = {
         UP_LEVELS: UP_LEVELS,
         DOWN_LEVELS: DOWN_LEVELS,
-        HIGH_LEVELS: HIGH_LEVELS,
+        highLevels: highLevels,
+        get HIGH_LEVELS() { return highLevels(); },
         get LEVELS() { return UP_LEVELS; },
         levelsFor: levelsFor,
         levelById: levelById,

@@ -1,7 +1,7 @@
 /* ============================================================
    views/stats.js — 达标统计视图
    ------------------------------------------------------------
-   三块内容，全部围绕「建仓价（D1 收盘价）」这一个基准：
+   三块内容，全部围绕「建仓价（建仓日收盘价，可在设置里设为 D0/D1/D2）」这一个基准：
        1. 概览：平均收盘累计 / 胜率 / 平均最高累计 / 平均最大回撤
        2. 极值：当前分组里最好与最差的那只
        3. 正向达标（D2/D3/D5/D10/D15 涨过 2/5/10/15/20%）、
@@ -160,11 +160,26 @@
             + '</button>';
     }
 
-    var SECTIONS = [
-        { family: 'up', title: '正向达标', desc: '收盘涨幅超过门槛', dot: '' },
-        { family: 'down', title: '反向达标', desc: '收盘跌幅超过门槛', dot: 'is-down' },
-        { family: 'high', title: 'D2 盘中最高', desc: '最高涨幅相对建仓价', dot: 'is-high' }
-    ];
+    /* 「盘中最高」区块的标题与说明跟着建仓日设置走：
+       建仓 D1 → 次日 D2；建仓 D2 → 次日 D3。 */
+    function highSectionMeta() {
+        var entryDay = quote.entryDayIndex();
+        var nextDay = entryDay + 1;
+        return {
+            family: 'high',
+            title: '次日盘中最高',
+            desc: '建仓日 D' + entryDay + ' 的次日 D' + nextDay + '，最高价相对建仓价',
+            dot: 'is-high'
+        };
+    }
+
+    function sections() {
+        return [
+            { family: 'up', title: '正向达标', desc: '收盘涨幅超过门槛', dot: '' },
+            { family: 'down', title: '反向达标', desc: '收盘跌幅超过门槛', dot: 'is-down' },
+            highSectionMeta()
+        ];
+    }
     function sectionHtml(section, stocks) {
         var family = section.family;
         var levels = core.levelsFor(family);
@@ -202,7 +217,7 @@
                 + '<div class="empty-desc">录入标的并同步行情后，这里会按 D2 / D3 / D5 / D10 / D15 统计涨跌达标情况</div>'
                 + '</div>'
             : overviewHtml(core.summaryOf(stocks))
-            + SECTIONS.map(function (section) {
+            + sections().map(function (section) {
                 return sectionHtml(section, stocks);
             }).join('');
 
@@ -212,7 +227,7 @@
 
     /* ---------------- 渲染 ---------------- */
     function render() {
-        /* 口径：建仓价 = D1 收盘价（D0 观察日，D1 建仓），追踪到 D15 截止。
+        /* 口径：建仓价 = 建仓日（设置里 D0/D1/D2，默认 D1）收盘价，追踪到 D15 截止。
            档位卡百分比 = 达标只数 ÷ 样本；样本是已走到该天且有真实收盘价的股票。
            重渲染时收掉明细面板，避免它挂着上一个分组的数据。 */
         if (BT.levelSheet) BT.levelSheet.close();

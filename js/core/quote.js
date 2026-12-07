@@ -8,11 +8,39 @@
     var isNum = BT.util.isNum;
 
     /* ---------------- 追踪窗口 ----------------
-       一只标的只看 D0…D15（观察日 D0 + 建仓日 D1 + 之后 14 个交易日 = 16 根）。
+       一只标的只看 D0…D15（观察日 D0 + 建仓日 + 之后的交易日 = 16 根）。
        到 D15 就截止：再往后既不取数也不入库，仓库不会被无限拉长，
        统计口径也固定在「D15 之前的表现」这一件事上。
        改这个数字，取数截止、标签、统计分母会一起跟着变。 */
     var TRACK_DAYS = 15;
+
+    /* ---------------- 建仓日设置 ----------------
+       建仓日可自由设为 D0 / D1 / D2：以该日收盘价作为建仓价。
+       默认 D1（观察日次日收盘建仓）—— 历史口径。
+       设置只存在本机 localStorage，改动立即生效：
+       累计收益、最高累计、最大回撤、达标统计全部按新基准重算。 */
+    var ENTRY_DAY_KEY = 'bt.entryDay';
+    var ENTRY_DAY_MIN = 0;
+    var ENTRY_DAY_MAX = 2;
+    var entryDay = (function () {
+        try {
+            var n = parseInt(localStorage.getItem(ENTRY_DAY_KEY), 10);
+            if (n >= ENTRY_DAY_MIN && n <= ENTRY_DAY_MAX) return n;
+        } catch (error) { /* file:// / 隐私模式：用默认值 */ }
+        return 1;
+    })();
+
+    /** 当前建仓日（track 下标）：0 / 1 / 2 */
+    function entryDayIndex() { return entryDay; }
+
+    /** 修改建仓日并持久化；返回实际生效的值。非法值不动现状 */
+    function setEntryDay(day) {
+        var n = Number(day);
+        if (!(n >= ENTRY_DAY_MIN && n <= ENTRY_DAY_MAX) || n === entryDay) return entryDay;
+        entryDay = n;
+        try { localStorage.setItem(ENTRY_DAY_KEY, String(n)); } catch (error) { /* 仅本次会话生效 */ }
+        return entryDay;
+    }
 
     /** 把任意长度的序列裁进追踪窗口；越界的尾巴直接丢掉 */
     function clampTrack(track) {
@@ -43,7 +71,7 @@
 
     /**
      * 汇总一只标的的收益指标。
-     * - cumulative 以「建仓价（D1 收盘价）」为基准
+     * - cumulative 以「建仓价（建仓日收盘价）」为基准
      * - today 只读最后一个槽位，绝不拿前一日涨跌幅冒充今日
      * - daysTracked = 槽位数 - 1（观察日算 D0，同时也是持有的天数）
      * - ended 表示已经走到 D15 截止，today 那一格是 D15 当天而不是「今天」
@@ -90,24 +118,24 @@
     }
 
     /* ---------------- 建仓价口径 ----------------
-       D0 是「加入观察的第一天」，建仓发生在 D1 收盘：
-       观察日收盘 → 次日（D1）收盘价买入。所以成本价 = D1 的收盘价。
+       D0 是「加入观察的第一天」，建仓日可在设置里自由指定为 D0 / D1 / D2，
+       按该日收盘价买入，所以成本价 = 建仓日的收盘价（默认 D1）。
 
        下面所有「相对成本」的指标都以它为分母：
        累计收益、达标档位、最大回撤、盘中最高涨幅。
 
-       D1 还没出现（只录了 D0）时还没有建仓价 → 返回 null，
-       相关指标一律显示「—」，绝不拿 D0 收盘价冒充。 */
+       还没走到建仓日时还没有建仓价 → 返回 null，
+       相关指标一律显示「—」，绝不拿观察日收盘价冒充。 */
 
     /**
-     * 建仓价：D1（加入观察后的第一个交易日）的收盘价。
-     * D1 还没出现、或当日没有有效收盘价时返回 null。
+     * 建仓价：建仓日（设置里指定的 D0/D1/D2）的收盘价。
+     * 还没走到建仓日、或当日没有有效收盘价时返回 null。
      */
     function entryPrice(track) {
         var list = clampTrack(track);
-        var d1 = list[1];
-        if (!d1 || !isValidPrice(d1)) return null;
-        return Number(d1.price);
+        var record = list[entryDay];
+        if (!record || !isValidPrice(record)) return null;
+        return Number(record.price);
     }
 
     /** 任意价格相对建仓价的百分比 */
@@ -173,8 +201,8 @@
      *
      * 就是详情页四格里「最高」那一格的百分比，一天一个，原样取出来。
      *
-     * 为什么从 D1 起：D0 只是加入观察的那一天，还没建仓，
-     * 那一天的行情跟这笔持仓无关。
+     * 为什么从建仓日起：建仓日之前只是观察，还没买入，
+     * 那些天的行情跟这笔持仓无关。
      */
     function highCumLedger(track) {
         var list = clampTrack(track);
@@ -182,7 +210,7 @@
 
         var ledger = [];
 
-        for (var i = 1; i < list.length; i++) {
+        for (var i = entryDayIndex(); i < list.length; i++) {
             var day = list[i];
             if (!isValidPrice(day)) continue;
             if (!isNum(day.high) || Number(day.high) <= 0) continue;
@@ -226,7 +254,7 @@
     }
 
     /**
-     * 最大回撤：建仓（D1 收盘）之后按时间从早到晚遍历，
+     * 最大回撤：建仓（建仓日收盘）之后按时间从早到晚遍历，
      * 维护「历史最高净值」，逐点计算相对该峰值的回撤，取最深的那一个。
      *
      * 关键点（上一版的错就在这）：
@@ -238,10 +266,10 @@
      * 最高与最低的先后只有分时才知道，按「高在低前」处理是偏保守的读法
      * （会得到更大的回撤），与行情软件的日内极值口径一致。
      *
-     * 基准 = 建仓价（D1 收盘价）。D1 是建仓当天：买在收盘价，
+     * 基准 = 建仓价（建仓日收盘价，见 entryDayIndex）。建仓当天：买在收盘价，
      * 这一天的开盘/最高/最低都发生在买入之前，不属于持仓期，
-     * 所以 D1 只留「收盘」（净值 1），既不抬峰值也不砸回撤；
-     * 真正的回撤从 D2 起算。
+     * 所以建仓日只留「收盘」（净值 1），既不抬峰值也不砸回撤；
+     * 真正的回撤从下一个交易日起算。
      * 全程没跌破峰值时返回 0，不回填正数。
      */
     function maxDrawdown(track) {
@@ -252,14 +280,14 @@
         var peak = 1;      // 建仓价本身，净值就是 1
         var worst = 0;
 
-        for (var i = 1; i < list.length; i++) {
+        for (var i = entryDayIndex(); i < list.length; i++) {
             var record = list[i];
             if (!isValidPrice(record)) continue;
 
-            /* D1 建仓日：买在收盘价，当天盘中都在买入之前。
+            /* 建仓日：买在收盘价，当天盘中都在买入之前。
                「收盘」= 建仓价本身，净值就是 1，不产生峰值也不产生回撤，
                这一格留着只是为了口径完整，等价于跳过。 */
-            var order = (i === 1) ? ['price'] : ['open', 'high', 'low', 'price'];
+            var order = (i === entryDayIndex()) ? ['price'] : ['open', 'high', 'low', 'price'];
 
             for (var k = 0; k < order.length; k++) {
                 var value = record[order[k]];
@@ -302,7 +330,7 @@
         });
 
         if (window.console) {
-            var label = '最高累计 · D1–D' + ledger[ledger.length - 1].day
+            var label = '最高累计 · D' + ledger[0].day + '–D' + ledger[ledger.length - 1].day
                 + ' 逐日相加 ' + sum.toFixed(2) + '%';
             if (console.groupCollapsed) console.groupCollapsed(label);
             if (console.table) console.table(table);
@@ -330,6 +358,8 @@
 
     BT.quote = {
         TRACK_DAYS: TRACK_DAYS,
+        entryDayIndex: entryDayIndex,
+        setEntryDay: setEntryDay,
         clampTrack: clampTrack,
         isFinished: isFinished,
         isValidPrice: isValidPrice,

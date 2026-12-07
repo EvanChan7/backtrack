@@ -12,6 +12,7 @@
 
     var util = BT.util;
     var store = BT.store;
+    var quote = BT.quote;
 
     var root = null;
     var btn = null;
@@ -167,6 +168,27 @@
             + '</div>';
     }
 
+    /* ---------------- 设置页：建仓日口径 ---------------- */
+    /** 建仓日分段选择：以 D0 / D1 / D2 的收盘价作为建仓价，全部统计随之重算 */
+    function entryDayCardHtml() {
+        var current = quote.entryDayIndex();
+        var options = [0, 1, 2].map(function (day) {
+            var active = day === current;
+            return '<button class="ed-opt' + (active ? ' is-active' : '') + '" type="button"'
+                + ' data-act="entry-day" data-day="' + day + '"'
+                + ' role="radio" aria-checked="' + (active ? 'true' : 'false') + '"'
+                + ' aria-label="以 D' + day + ' 收盘价建仓">D' + day + '</button>';
+        }).join('');
+        return '<section class="sp-entry-card" aria-label="建仓日口径">'
+            + '<div class="sp-entry-head">'
+            + '<span class="sp-entry-title">建仓日</span>'
+            + '<span class="sp-entry-sub">以该日收盘价作为建仓价</span>'
+            + '</div>'
+            + '<div class="sp-entry-seg" role="radiogroup" aria-label="选择建仓日">' + options + '</div>'
+            + '<p class="sp-entry-note">D0 = 加入观察当天 · D1 = 观察日次日 · D2 = 第二个交易日。切换后列表与统计立即按新口径重算。</p>'
+            + '</section>';
+    }
+
     /* ---------------- 设置页：底部数据进出口 ---------------- */
     function settingsFootHtml() {
         var esc = util.escapeHTML;
@@ -224,7 +246,7 @@
             html += settingsRowHtml(group);
         });
         html += pending ? confirmHtml(pending)
-            : (importState ? importHtml() : settingsFootHtml());
+            : (importState ? importHtml() : entryDayCardHtml() + settingsFootHtml());
         spBody.innerHTML = html;
         focusPendingInput(spBody);
     }
@@ -503,6 +525,17 @@
                 importState = null;
                 if (!candidate || !BT.importer) { rebuild(); return; }
                 BT.importer.apply(candidate, act === 'import-replace' ? 'replace' : 'merge');
+                return;
+            }
+            if (act === 'entry-day') {
+                var day = Number(actEl.dataset.day);
+                if (day === 0 || day === 1 || day === 2) {
+                    if (quote.setEntryDay(day) === day) {
+                        rebuild();
+                        if (BT.app) BT.app.render();   // 列表与统计按新口径重算
+                        util.showToast('建仓日已设为 D' + day + ' 收盘价');
+                    }
+                }
                 return;
             }
             if (act === 'drag') return;   // 拖动交给 pointer 事件

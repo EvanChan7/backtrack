@@ -1653,6 +1653,63 @@
     border-radius: 19px;
     background: var(--bg-surface);
 }
+/* 设置页：建仓日口径卡 */
+.sp-entry-card {
+    margin: 8px 0 12px;
+    padding: 16px;
+    border-radius: 20px;
+    background: var(--bg-surface);
+}
+.sp-entry-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.sp-entry-title {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 550;
+}
+.sp-entry-sub {
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+}
+.sp-entry-seg {
+    display: flex;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 4px;
+    border-radius: 15px;
+    background: var(--bg-elevated);
+}
+.ed-opt {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 40px;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-num-sm);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.ed-opt:active {
+    transform: scale(.96);
+}
+.ed-opt.is-active {
+    background: rgba(10, 132, 255, .16);
+    color: var(--accent);
+    font-weight: 600;
+}
+.sp-entry-note {
+    margin: 10px 0 0;
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    line-height: 1.65;
+}
+
 .sp-data-card {
     margin: 8px 0 12px;
     padding: 16px;
